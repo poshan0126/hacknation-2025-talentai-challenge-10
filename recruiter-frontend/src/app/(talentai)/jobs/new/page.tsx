@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { useState, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,8 +32,13 @@ import {
   Award,
   AlertCircle,
   CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import axios from "axios";
+import { authService, type Recruiter } from "@/services/auth-api";
+import { companyService, type Company } from "@/services/company-api";
+import { apiConfig } from "@/config/api";
 
 interface JobFormData {
   title: string;
@@ -66,7 +71,17 @@ interface JobFormData {
 
 export default function NewJobPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const editJobId = searchParams.get('edit');
+  const isEditMode = !!editJobId;
+  
   const [currentStep, setCurrentStep] = useState(1);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [user, setUser] = useState<Recruiter | null>(null);
+  const [company, setCompany] = useState<Company | null>(null);
+  const [isLoadingUser, setIsLoadingUser] = useState(true);
+  const [isLoadingJob, setIsLoadingJob] = useState(isEditMode);
   const [formData, setFormData] = useState<JobFormData>({
     title: "",
     department: "",
@@ -104,6 +119,79 @@ export default function NewJobPage() {
     challengeTag: "",
   });
 
+  // Load user and company data on mount
+  useEffect(() => {
+    loadUserData();
+    if (isEditMode) {
+      loadJobData();
+    }
+  }, [isEditMode]);
+
+  const loadUserData = async () => {
+    try {
+      setIsLoadingUser(true);
+      const currentUser = await authService.getCurrentProfile();
+      setUser(currentUser);
+      
+      if (currentUser.company_id) {
+        const companyData = await companyService.getCompany(currentUser.company_id);
+        setCompany(companyData);
+      }
+    } catch (error) {
+      console.error("Failed to load user data:", error);
+      setSubmitError("Failed to load user data. Please refresh the page.");
+    } finally {
+      setIsLoadingUser(false);
+    }
+  };
+
+  const loadJobData = async () => {
+    if (!editJobId) return;
+    
+    try {
+      setIsLoadingJob(true);
+      const response = await axios.get(`${apiConfig.endpoints.jobs}/${editJobId}`, {
+        headers: authService.getAuthHeaders()
+      });
+      const jobData = response.data;
+      
+      // Map API job data to form format with all fields
+      setFormData({
+        title: jobData.title || "",
+        department: jobData.department || "",
+        location: jobData.location || "",
+        type: jobData.job_type || "full-time",
+        workArrangement: jobData.work_arrangement || "remote",
+        salaryMin: jobData.salary_range?.min?.toString() || "",
+        salaryMax: jobData.salary_range?.max?.toString() || "",
+        currency: jobData.salary_range?.currency || "USD",
+        description: jobData.description || "",
+        requirements: jobData.requirements || [],
+        responsibilities: jobData.responsibilities || [],
+        benefits: jobData.benefits || [],
+        skills: jobData.preferred_skills || [],
+        experienceLevel: jobData.experience_level || "mid",
+        urgency: jobData.priority || "medium",
+        expiryDays: jobData.expiry_date || "30",
+        debuggingChallenge: {
+          enabled: !!jobData.debugging_challenge,
+          title: jobData.debugging_challenge?.title || "",
+          description: jobData.debugging_challenge?.description || "",
+          codeSnippet: jobData.debugging_challenge?.codeSnippet || "",
+          expectedOutput: jobData.debugging_challenge?.expectedOutput || "",
+          timeLimit: jobData.debugging_challenge?.timeLimit?.toString() || "30",
+          difficulty: jobData.debugging_challenge?.difficulty || "medium",
+          tags: jobData.debugging_challenge?.tags || [],
+        },
+      });
+    } catch (error) {
+      console.error("Failed to load job data:", error);
+      setSubmitError("Failed to load job data. Please try again.");
+    } finally {
+      setIsLoadingJob(false);
+    }
+  };
+
   const steps = [
     { id: 1, title: "Basic Details", icon: Briefcase },
     { id: 2, title: "Job Description", icon: FileText },
@@ -111,6 +199,77 @@ export default function NewJobPage() {
     { id:4, title: "Debugging Challenge", icon: Code },
     { id: 5, title: "Review & Publish", icon: CheckCircle2 },
   ];
+
+  const handleSubmit = async (isDraft = false) => {
+    if (!user || !company) {
+      setSubmitError("User or company data not loaded. Please refresh the page.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    setSubmitError(null);
+    
+    try {
+      // Prepare the job data for API with company and recruiter info
+      const jobData = {
+        title: formData.title,
+        company: company.display_name, // Use actual company name
+        company_id: company.id, // Add company ID
+        created_by_id: user.id, // Add recruiter ID who created the job
+        department_id: user.department_id, // Add department ID if available
+        description: formData.description,
+        requirements: formData.requirements,
+        preferred_skills: formData.skills,
+        responsibilities: formData.responsibilities,
+        benefits: formData.benefits,
+        location: formData.location,
+        salary_range: {
+          min: parseFloat(formData.salaryMin) || 0,
+          max: parseFloat(formData.salaryMax) || 0,
+          currency: formData.currency
+        },
+        job_type: formData.type,
+        work_arrangement: formData.workArrangement,
+        experience_level: formData.experienceLevel,
+        priority: formData.urgency,
+        status: isDraft ? "draft" : "active",
+        expiry_date: formData.expiryDays,
+        applicants_count: 0,
+        debugging_challenge: formData.debuggingChallenge.enabled ? formData.debuggingChallenge : null
+      };
+
+      console.log('Submitting job data with user context:', jobData);
+      
+      const response = isEditMode 
+        ? await axios.put(`${apiConfig.endpoints.jobs}/${editJobId}`, jobData, {
+            headers: authService.getAuthHeaders()
+          })
+        : await axios.post(apiConfig.endpoints.jobs, jobData, {
+            headers: authService.getAuthHeaders()
+          });
+      
+      console.log('Job created successfully:', response.data);
+      
+      // Show success message and redirect
+      const successMessage = isEditMode
+        ? isDraft ? 'Job draft updated successfully!' : 'Job updated and published successfully!'
+        : isDraft ? 'Job saved as draft!' : 'Job published successfully!';
+      alert(successMessage);
+      router.push('/dashboard');
+      
+    } catch (error) {
+      console.error('Error creating job:', error);
+      if (axios.isAxiosError(error)) {
+        setSubmitError(error.response?.data?.detail || 'Failed to create job');
+      } else {
+        setSubmitError('An unexpected error occurred');
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSaveDraft = () => handleSubmit(true);
 
   const updateFormData = (field: string, value: any) => {
     setFormData(prev => ({
@@ -152,13 +311,6 @@ export default function NewJobPage() {
 
   const removeChallengeTag = (index: number) => {
     updateChallengeData("tags", formData.debuggingChallenge.tags.filter((_, i) => i !== index));
-  };
-
-  const handleSubmit = () => {
-    // Here you would typically submit to an API
-    console.log("Job posting data:", formData);
-    // Redirect to dashboard or job details
-    router.push("/dashboard");
   };
 
   const renderStepContent = () => {
@@ -710,6 +862,20 @@ function calculateSum(arr) {
     }
   };
 
+  // Show loading state while fetching user or job data
+  if (isLoadingUser || isLoadingJob) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 className="h-8 w-8 animate-spin text-[#667eea] mx-auto mb-4" />
+          <p className="text-gray-600">
+            {isLoadingUser ? "Loading user data..." : "Loading job data..."}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="px-8 py-6">
       {/* Header */}
@@ -725,9 +891,16 @@ function calculateSum(arr) {
           </Button>
           <div>
             <h1 className="text-2xl font-bold bg-gradient-to-r from-[#667eea] to-[#764ba2] bg-clip-text text-transparent">
-              Post New Job
+              {isEditMode ? "Edit Job Posting" : "Post New Job"}
             </h1>
-            <p className="text-gray-600">Create a comprehensive job posting with custom challenges</p>
+            <p className="text-gray-600">
+              {isEditMode 
+                ? `Editing job posting${company ? ` for ${company.display_name}` : ''}`
+                : company 
+                  ? `Posting for ${company.display_name}` 
+                  : 'Create a comprehensive job posting with custom challenges'
+              }
+            </p>
           </div>
         </div>
       </div>
@@ -795,6 +968,17 @@ function calculateSum(arr) {
         </CardContent>
       </Card>
 
+      {/* Error Message */}
+      {submitError && (
+        <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg flex items-start gap-2">
+          <AlertCircle className="h-5 w-5 text-red-600 mt-0.5" />
+          <div>
+            <p className="text-sm font-medium text-red-800">Error creating job</p>
+            <p className="text-sm text-red-600 mt-1">{submitError}</p>
+          </div>
+        </div>
+      )}
+
       {/* Navigation */}
       <div className="flex items-center justify-between">
         <Button
@@ -811,18 +995,28 @@ function calculateSum(arr) {
             <>
               <Button
                 variant="outline"
-                onClick={() => console.log("Save as draft")}
+                onClick={handleSaveDraft}
+                disabled={isSubmitting}
                 className="rounded-lg"
               >
-                <Save className="mr-2 h-4 w-4" />
-                Save Draft
+                {isSubmitting ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="mr-2 h-4 w-4" />
+                )}
+{isEditMode ? "Update Draft" : "Save Draft"}
               </Button>
               <Button
-                onClick={handleSubmit}
+                onClick={() => handleSubmit(false)}
+                disabled={isSubmitting}
                 className="rounded-lg bg-gradient-to-r from-[#667eea] to-[#764ba2] text-white hover:opacity-90"
               >
-                <Eye className="mr-2 h-4 w-4" />
-                Publish Job
+                {isSubmitting ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Eye className="mr-2 h-4 w-4" />
+                )}
+{isEditMode ? "Update Job" : "Publish Job"}
               </Button>
             </>
           ) : (

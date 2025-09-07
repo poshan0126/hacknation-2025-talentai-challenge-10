@@ -1,0 +1,53 @@
+#!/bin/bash
+
+echo "🛑 TalentAI - Stopping All Development Services"
+echo "============================================="
+echo ""
+
+# Function to stop service by PID file
+stop_service() {
+    local service=$1
+    local pid_file="logs/$service.pid"
+    
+    if [ -f "$pid_file" ]; then
+        local pid=$(cat "$pid_file")
+        if kill -0 $pid 2>/dev/null; then
+            echo "   Stopping $service (PID: $pid)..."
+            kill $pid
+            rm "$pid_file"
+        else
+            echo "   $service was already stopped"
+            rm -f "$pid_file"
+        fi
+    else
+        echo "   No PID file found for $service"
+    fi
+}
+
+# Stop services by PID files
+echo "🔄 Stopping services using PID files..."
+stop_service "candidate-backend"
+stop_service "recruiter-backend"
+stop_service "candidate-frontend"
+stop_service "recruiter-frontend"
+
+# Also kill any remaining processes on our ports
+echo ""
+echo "🧹 Cleaning up any remaining processes on ports..."
+for port in 8001 8002 5173 5174; do
+    if lsof -Pi :$port -sTCP:LISTEN -t >/dev/null; then
+        echo "   Killing remaining process on port $port..."
+        lsof -ti:$port | xargs kill -9 2>/dev/null
+    fi
+done
+
+# Clean up log files
+echo ""
+echo "📁 Cleaning up log and PID files..."
+rm -f logs/*.pid
+rm -f logs/*.log
+
+echo ""
+echo "============================================="
+echo "✅ All TalentAI services stopped!"
+echo "============================================="

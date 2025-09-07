@@ -1,27 +1,78 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
-  Zap, User, Menu, Bell, Settings, X, Users, BarChart, Briefcase,
+  Zap, User, Menu, Bell, Settings, X, Users, BarChart, Briefcase, LogOut, Shield, UserPlus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { authService } from "@/services/auth-api";
+import { companyService } from "@/services/company-api";
+import type { Recruiter } from "@/services/auth-api";
+import type { Company } from "@/services/company-api";
 
 type NavItem = { title: string; url: string; icon: any };
 
-const navigationItems: NavItem[] = [
-  { title: "Dashboard", url: "/dashboard", icon: Briefcase },
-  { title: "Analytics", url: "/analytics", icon: BarChart },
-  { title: "Profile", url: "/recruiterprofile", icon: User },
-];
-
 export default function Layout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [user, setUser] = useState<Recruiter | null>(null);
+  const [company, setCompany] = useState<Company | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  // Dynamic navigation based on user role
+  const navigationItems: NavItem[] = useMemo(() => {
+    const baseItems = [
+      { title: "Dashboard", url: "/dashboard", icon: Briefcase },
+      { title: "Analytics", url: "/analytics", icon: BarChart },
+      { title: "Profile", url: "/recruiterprofile", icon: User },
+    ];
+
+    // Add admin-only items
+    if (user?.role === 'admin' || user?.can_manage_recruiters) {
+      baseItems.push({ title: "Team Management", url: "/team", icon: Users });
+    }
+
+    return baseItems;
+  }, [user]);
 
   const isActive = (url: string) => pathname === url || pathname.startsWith(`${url}/`);
+
+  // Load user data on mount
+  useEffect(() => {
+    loadUserData();
+  }, []);
+
+  const loadUserData = async () => {
+    try {
+      setLoading(true);
+      const currentUser = await authService.getCurrentProfile();
+      setUser(currentUser);
+      
+      if (currentUser.company_id) {
+        const companyData = await companyService.getCompany(currentUser.company_id);
+        setCompany(companyData);
+      }
+    } catch (error) {
+      console.error("Failed to load user data:", error);
+      // If failed to load user, redirect to login
+      router.push('/login');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await authService.logout();
+      router.push('/login');
+    } catch (error) {
+      console.error("Logout failed:", error);
+    }
+  };
 
   useMemo(() => {
     if (!sidebarOpen) return;
@@ -60,8 +111,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   <Zap className="h-5 w-5 text-white" />
                 </div>
                 <div className="min-w-0">
-                  <h2 className="truncate text-lg font-semibold leading-tight">TalentAI Recruiter</h2>
-                  <p className="text-xs text-white/80">Recruitment Platform</p>
+                  <h2 className="truncate text-lg font-semibold leading-tight">{company?.display_name || "TalentAI"}</h2>
+                  <p className="text-xs text-white/80">TalentAI - AI-Powered Recruitment</p>
                 </div>
               </div>
               <Button
@@ -110,43 +161,43 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               })}
             </nav>
 
-            {/* Stats */}
-            <div className="mt-6 space-y-3">
-              <p className="px-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                Quick stats
-              </p>
-              <div className="rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-emerald-100 px-4 py-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-gray-700">Active Jobs</span>
-                  <span className="tabular-nums text-lg font-semibold text-emerald-600">47</span>
-                </div>
-              </div>
-              <div className="rounded-xl border border-[#667eea]/20 bg-gradient-to-br from-[#667eea]/5 to-[#764ba2]/5 px-4 py-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-gray-700">Total Applications</span>
-                  <span className="tabular-nums text-lg font-semibold text-[#667eea]">342</span>
-                </div>
-              </div>
-            </div>
 
             {/* User */}
-            <div className="mt-auto rounded-xl border border-gray-200 bg-gradient-to-br from-gray-50 to-white p-3">
-              <div className="flex items-center gap-3">
-                <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-[#667eea] to-[#764ba2] text-white">
-                  <User className="h-5 w-5" />
+            <div className="mt-auto space-y-2">
+              {/* Admin badge if applicable */}
+              {user?.role === 'admin' && (
+                <div className="rounded-lg bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <Shield className="h-4 w-4 text-amber-600" />
+                    <span className="text-xs font-semibold text-amber-800">Administrator</span>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-semibold text-gray-900">Sarah Johnson</p>
-                  <p className="truncate text-xs text-gray-500">HR Manager</p>
+              )}
+              
+              <div className="rounded-xl border border-gray-200 bg-gradient-to-br from-gray-50 to-white p-3">
+                <div className="flex items-center gap-3">
+                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-[#667eea] to-[#764ba2] text-white">
+                    <User className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-gray-900">
+                      {user ? `${user.first_name} ${user.last_name}` : "Loading..."}
+                    </p>
+                    <p className="truncate text-xs text-gray-500">
+                      {user?.job_title || "Recruiter"}
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="rounded-lg text-gray-600 hover:bg-gray-100"
+                    onClick={handleLogout}
+                    aria-label="Logout"
+                    title="Logout"
+                  >
+                    <LogOut className="h-4 w-4" />
+                  </Button>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="rounded-lg text-gray-600 hover:bg-gray-100"
-                  aria-label="Account settings"
-                >
-                  <Settings className="h-4 w-4" />
-                </Button>
               </div>
             </div>
           </div>

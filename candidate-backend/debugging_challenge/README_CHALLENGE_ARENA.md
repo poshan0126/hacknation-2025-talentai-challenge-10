@@ -145,7 +145,7 @@ ollama serve
 ### Database Issues
 ```bash
 # Reset database
-rm candidate-backend/talentai.db
+rm data/talentai.db
 python candidate-backend/seed_database.py
 ```
 

@@ -1,0 +1,130 @@
+#!/bin/bash
+
+echo "🌐 TalentAI - Starting Services with Ngrok Tunneling"
+echo "=================================================="
+echo ""
+
+# Check if ngrok is installed
+if ! command -v ngrok &> /dev/null; then
+    echo "❌ ngrok is not installed!"
+    echo "   Please install ngrok from: https://ngrok.com/download"
+    echo "   Or use: brew install ngrok (on macOS)"
+    exit 1
+fi
+
+# Check if ngrok is authenticated
+if ! ngrok config check &> /dev/null; then
+    echo "❌ ngrok is not authenticated!"
+    echo "   Please run: ngrok authtoken <your-token>"
+    echo "   Get your token from: https://dashboard.ngrok.com/get-started/your-authtoken"
+    exit 1
+fi
+
+# First start all services normally
+echo "🚀 Starting local services first..."
+./start-dev
+
+if [ $? -ne 0 ]; then
+    echo "❌ Failed to start local services!"
+    exit 1
+fi
+
+echo ""
+echo "⏳ Waiting for services to be fully ready..."
+sleep 15
+
+# Start ngrok tunnels for both backends
+echo ""
+echo "🌐 Starting ngrok tunnels..."
+
+# Start ngrok for candidate backend
+echo "   Starting ngrok tunnel for candidate-backend (port 8001)..."
+nohup ngrok http 8001 --log=stdout > logs/ngrok-candidate.log 2>&1 &
+NGROK_CANDIDATE_PID=$!
+
+# Start ngrok for recruiter backend  
+echo "   Starting ngrok tunnel for recruiter-backend (port 8002)..."
+nohup ngrok http 8002 --log=stdout > logs/ngrok-recruiter.log 2>&1 &
+NGROK_RECRUITER_PID=$!
+
+# Wait for ngrok to initialize
+echo "   Waiting for ngrok tunnels to initialize..."
+sleep 10
+
+# Get ngrok URLs
+echo ""
+echo "🔗 Retrieving ngrok URLs..."
+
+# Try to get URLs from ngrok API
+CANDIDATE_URL=""
+RECRUITER_URL=""
+
+# Get candidate backend URL
+if curl -s http://localhost:4040/api/tunnels > /dev/null 2>&1; then
+    CANDIDATE_URL=$(curl -s http://localhost:4040/api/tunnels | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    for tunnel in data.get('tunnels', []):
+        if tunnel.get('config', {}).get('addr') == 'http://localhost:8001':
+            print(tunnel['public_url'])
+            break
+except:
+    pass
+" 2>/dev/null)
+fi
+
+# For recruiter URL, we need to check different ngrok instance
+# Since we're running two ngrok instances, the second one will be on port 4041
+if curl -s http://localhost:4041/api/tunnels > /dev/null 2>&1; then
+    RECRUITER_URL=$(curl -s http://localhost:4041/api/tunnels | python3 -c "
+import sys, json
+try:
+    data = json.load(sys.stdin)
+    for tunnel in data.get('tunnels', []):
+        if tunnel.get('config', {}).get('addr') == 'http://localhost:8002':
+            print(tunnel['public_url'])
+            break
+except:
+    pass
+" 2>/dev/null)
+fi
+
+# Save PIDs for cleanup
+echo "$NGROK_CANDIDATE_PID" > logs/ngrok-candidate.pid
+echo "$NGROK_RECRUITER_PID" > logs/ngrok-recruiter.pid
+
+echo ""
+echo "=================================================="
+echo "✅ TalentAI with Ngrok Tunneling Ready!"
+echo ""
+echo "📍 Local Access Points:"
+echo "   🎯 Candidate Portal:  http://localhost:5173"
+echo "   🏢 Recruiter Portal:   http://localhost:5174"
+echo "   🔧 Candidate API:      http://localhost:8001/docs"
+echo "   🔧 Recruiter API:      http://localhost:8002/docs"
+echo ""
+echo "🌐 Public Ngrok URLs:"
+if [ -n "$CANDIDATE_URL" ]; then
+    echo "   🎯 Candidate API:      $CANDIDATE_URL/docs"
+else
+    echo "   🎯 Candidate API:      Check http://localhost:4040"
+fi
+
+if [ -n "$RECRUITER_URL" ]; then
+    echo "   🏢 Recruiter API:      $RECRUITER_URL/docs"
+else
+    echo "   🏢 Recruiter API:      Check http://localhost:4041"
+fi
+echo ""
+echo "📊 Ngrok Dashboards:"
+echo "   • Candidate Backend:   http://localhost:4040"
+echo "   • Recruiter Backend:   http://localhost:4041"
+echo ""
+echo "📝 Useful Commands:"
+echo "   View logs:         tail -f logs/<service>.log"
+echo "   Stop everything:   ./stop-ngrok"
+echo "   Check status:      ./status-dev"
+echo ""
+echo "🎉 Share your ngrok URLs with others!"
+echo "=================================================="

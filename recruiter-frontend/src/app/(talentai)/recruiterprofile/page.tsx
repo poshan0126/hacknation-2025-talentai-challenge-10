@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -41,28 +41,72 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { authService, type Recruiter } from "@/services/auth-api";
+import { companyService, type Company } from "@/services/company-api";
 
 export default function RecruiterProfile() {
   const [isEditing, setIsEditing] = useState(false);
   const [activeSection, setActiveSection] = useState<"profile" | "preferences" | "security">("profile");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [user, setUser] = useState<Recruiter | null>(null);
+  const [company, setCompany] = useState<Company | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   
   const [formData, setFormData] = useState({
-    firstName: "Sarah",
-    lastName: "Johnson",
-    email: "sarah.johnson@talentai.com",
-    phone: "+1 (555) 123-4567",
-    title: "Senior HR Manager",
-    company: "TalentAI Corp",
-    location: "San Francisco, CA",
-    bio: "Experienced HR professional with 8+ years in talent acquisition and management. Passionate about connecting great people with amazing opportunities and building diverse, inclusive teams.",
-    specializations: ["Technical Recruiting", "Executive Search", "Diversity & Inclusion", "Team Building"],
-    linkedin: "linkedin.com/in/sarah-johnson",
-    website: "sarahjohnsonhr.com",
-    timezone: "Pacific Time (PT)",
-    workHours: "9:00 AM - 6:00 PM",
+    firstName: "",
+    lastName: "",
+    email: "",
+    phone: "",
+    title: "",
+    bio: "",
+    specializations: [] as string[],
+    linkedin: "",
+    website: "",
+    timezone: "UTC",
+    workHours: "",
+    yearsOfExperience: 0,
   });
 
   const [tempSpecialization, setTempSpecialization] = useState("");
+
+  useEffect(() => {
+    loadUserData();
+  }, []);
+
+  const loadUserData = async () => {
+    try {
+      setLoading(true);
+      const currentUser = await authService.getCurrentProfile();
+      setUser(currentUser);
+      
+      // Set form data with user info
+      setFormData({
+        firstName: currentUser.first_name,
+        lastName: currentUser.last_name,
+        email: currentUser.email,
+        phone: currentUser.phone || "",
+        title: currentUser.job_title,
+        bio: currentUser.bio || "",
+        specializations: currentUser.specializations || [],
+        linkedin: currentUser.linkedin_url || "",
+        website: currentUser.personal_website || "",
+        timezone: currentUser.timezone || "UTC",
+        workHours: currentUser.working_hours || "",
+        yearsOfExperience: currentUser.years_of_experience || 0,
+      });
+      
+      if (currentUser.company_id) {
+        const companyData = await companyService.getCompany(currentUser.company_id);
+        setCompany(companyData);
+      }
+    } catch (err) {
+      console.error("Failed to load user data:", err);
+      setError("Failed to load profile data");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const updateField = (field: string, value: string) => {
     setFormData(prev => ({ ...prev, [field]: value }));
@@ -85,17 +129,41 @@ export default function RecruiterProfile() {
     }));
   };
 
-  const handleSave = () => {
-    // Here you would save to API
-    console.log("Saving profile data:", formData);
-    setIsEditing(false);
+  const handleSave = async () => {
+    setError(null);
+    setSuccessMessage(null);
+    
+    try {
+      await authService.updateProfile({
+        first_name: formData.firstName,
+        last_name: formData.lastName,
+        phone: formData.phone,
+        job_title: formData.title,
+        bio: formData.bio,
+        specializations: formData.specializations,
+        linkedin_url: formData.linkedin,
+        personal_website: formData.website,
+        timezone: formData.timezone,
+        working_hours: formData.workHours,
+        years_of_experience: formData.yearsOfExperience,
+      });
+      
+      setSuccessMessage("Profile updated successfully!");
+      setIsEditing(false);
+      
+      // Reload user data
+      await loadUserData();
+    } catch (err: any) {
+      console.error("Failed to update profile:", err);
+      setError(err.message || "Failed to update profile");
+    }
   };
 
   const stats = [
-    { label: "Active Jobs", value: "12", icon: BriefcaseIcon, color: "text-blue-600" },
-    { label: "Total Hires", value: "247", icon: Users, color: "text-green-600" },
-    { label: "Success Rate", value: "94%", icon: Target, color: "text-purple-600" },
-    { label: "Avg Response", value: "2.3h", icon: Clock, color: "text-orange-600" },
+    { label: "Active Jobs", value: user?.active_jobs_count?.toString() || "0", icon: BriefcaseIcon, color: "text-blue-600" },
+    { label: "Total Hires", value: user?.total_hires?.toString() || "0", icon: Users, color: "text-green-600" },
+    { label: "Success Rate", value: user?.success_rate ? `${user.success_rate}%` : "N/A", icon: Target, color: "text-purple-600" },
+    { label: "Avg Time to Hire", value: user?.avg_time_to_hire ? `${user.avg_time_to_hire}d` : "N/A", icon: Clock, color: "text-orange-600" },
   ];
 
   const achievements = [
@@ -104,8 +172,31 @@ export default function RecruiterProfile() {
     { title: "Quality Hires", description: "95% candidate retention rate", icon: Award, color: "text-green-600" },
   ];
 
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="text-center">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#667eea] border-t-transparent mx-auto mb-4" />
+          <p className="text-gray-600">Loading profile...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="px-8 py-6">
+      {/* Success/Error Messages */}
+      {successMessage && (
+        <div className="mb-4 p-4 bg-green-50 border border-green-200 rounded-lg">
+          <p className="text-green-800">{successMessage}</p>
+        </div>
+      )}
+      {error && (
+        <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg">
+          <p className="text-red-800">{error}</p>
+        </div>
+      )}
+
       {/* Header */}
       <div className="mb-6 flex items-center justify-between">
         <div>
@@ -169,7 +260,7 @@ export default function RecruiterProfile() {
                   <CheckCircle className="h-5 w-5 text-green-500" />
                 </div>
                 <p className="text-sm text-gray-600">{formData.title}</p>
-                <p className="text-sm font-medium text-[#667eea]">{formData.company}</p>
+                <p className="text-sm font-medium text-[#667eea]">{company?.display_name || "Company"}</p>
               </div>
 
               {/* Quick Stats */}
@@ -328,9 +419,8 @@ export default function RecruiterProfile() {
                         <Label htmlFor="company">Company</Label>
                         <Input
                           id="company"
-                          value={formData.company}
-                          onChange={(e) => updateField("company", e.target.value)}
-                          disabled={!isEditing}
+                          value={company?.display_name || ""}
+                          disabled
                           className="mt-1"
                         />
                       </div>

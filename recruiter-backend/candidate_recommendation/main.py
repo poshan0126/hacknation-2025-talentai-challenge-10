@@ -10,9 +10,9 @@ import uvicorn
 from pathlib import Path
 from typing import List
 
-from config import config
-from models import JobDescription
-from semantic_matcher import SemanticMatcher
+from .config import config
+from .models import JobDescription
+from .semantic_matcher import SemanticMatcher
 
 # Configure logging
 logging.basicConfig(

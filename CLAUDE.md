@@ -124,7 +124,7 @@ Create `.env` files in each service directory:
 
 ```bash
 # Backend services
-DATABASE_URL=sqlite:///./talentai.db
+DATABASE_URL=sqlite:///./data/talentai.db
 OLLAMA_BASE_URL=http://localhost:11434
 VECTOR_DB_PATH=./chroma_db
 SECRET_KEY=your-secret-key

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useUser } from '../../../contexts/UserContext';
-import UserDropdown from '../../../components/UserSelector/UserDropdown';
+import { useAuth } from '../../../contexts/AuthContext';
 
 interface ProfileData {
   name: string;
@@ -31,7 +30,7 @@ interface UserStatistics {
 }
 
 const ProfileSection: React.FC = () => {
-  const { currentUser } = useUser();
+  const { user: authUser, logout } = useAuth();
   const [profileData, setProfileData] = useState<ProfileData>({
     name: '',
     email: '',
@@ -54,24 +53,29 @@ const ProfileSection: React.FC = () => {
   const [resumeData, setResumeData] = useState<any>(null);
 
   useEffect(() => {
-    if (currentUser) {
+    if (authUser) {
       // Set initial profile data from current user
       setProfileData(prev => ({
         ...prev,
-        name: currentUser.display_name,
-        email: currentUser.email
+        name: `${authUser.first_name} ${authUser.last_name}`,
+        email: authUser.email || '',
+        phone: authUser.phone || '',
+        location: authUser.location || '',
+        title: authUser.current_title || '',
+        experience: authUser.years_of_experience?.toString() || '0',
+        skills: authUser.skills || []
       }));
       
       fetchUserProfile();
       fetchLeaderboard();
       fetchResumeData();
     }
-  }, [currentUser]);
+  }, [authUser]);
 
   const fetchUserProfile = async () => {
-    if (!currentUser) return;
+    if (!authUser) return;
     try {
-      const response = await fetch(`/debug/api/users/${currentUser.user_id}/profile`);
+      const response = await fetch(`/debug/api/users/${authUser.id}/profile`);
       if (response.ok) {
         const data = await response.json();
         setProfileData(prev => ({
@@ -89,12 +93,12 @@ const ProfileSection: React.FC = () => {
   };
 
   const fetchLeaderboard = async () => {
-    if (!currentUser) return;
+    if (!authUser) return;
     try {
       const response = await fetch('/debug/api/users/leaderboard');
       if (response.ok) {
         const data = await response.json();
-        const userEntry = data.find((entry: any) => entry.user_id === currentUser.user_id);
+        const userEntry = data.find((entry: any) => entry.user_id === authUser.id);
         if (userEntry) {
           setLeaderboardRank(userEntry.rank);
         }
@@ -116,14 +120,14 @@ const ProfileSection: React.FC = () => {
   };
 
   const uploadResume = async (file: File) => {
-    if (!currentUser) return;
+    if (!authUser) return;
     
     setIsUploadingResume(true);
     const formData = new FormData();
     formData.append('file', file);
     
     try {
-      const response = await fetch(`/resume/api/user-resume/upload/${currentUser.user_id}`, {
+      const response = await fetch(`/resume/api/user-resume/upload/${authUser.id}`, {
         method: 'POST',
         body: formData
       });
@@ -160,10 +164,10 @@ const ProfileSection: React.FC = () => {
   };
 
   const fetchResumeData = async () => {
-    if (!currentUser) return;
+    if (!authUser) return;
     
     try {
-      const response = await fetch(`/resume/api/user-resume/profile/${currentUser.user_id}`);
+      const response = await fetch(`/resume/api/user-resume/profile/${authUser.id}`);
       if (response.ok) {
         const result = await response.json();
         if (result.success && result.has_resume) {
@@ -327,15 +331,31 @@ const ProfileSection: React.FC = () => {
           </div>
         </div>
         
-        {/* User Selector and Edit Profile Button */}
+        {/* Edit Profile and Logout Buttons */}
         <div style={{ 
           display: 'flex', 
-          justifyContent: 'space-between', 
+          justifyContent: 'flex-end', 
           alignItems: 'center',
+          gap: '1rem',
           marginTop: '2rem'
         }}>
-          <UserDropdown />
-          
+          <button
+            onClick={logout}
+            style={{
+              padding: '0.75rem 1.5rem',
+              background: 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)',
+              color: 'white',
+              border: 'none',
+              borderRadius: '0.75rem',
+              cursor: 'pointer',
+              fontSize: '0.875rem',
+              fontWeight: '500',
+              boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
+              transition: 'all 0.2s'
+            }}
+          >
+            Logout
+          </button>
           <button
             onClick={() => setIsEditing(!isEditing)}
             style={{

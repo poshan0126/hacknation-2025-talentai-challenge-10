@@ -101,62 +101,6 @@ async def get_search_history(
         ]
     }
 
-@router.get("/jobs", response_model=List[JobDescription])
-async def list_jobs(
-    status: Optional[str] = Query(None),
-    skip: int = Query(0, ge=0),
-    limit: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_db)
-):
-    """List all jobs with optional status filtering."""
-    query = db.query(JobDB).order_by(JobDB.created_at.desc())
-    
-    if status:
-        query = query.filter(JobDB.status == status)
-    
-    jobs = query.offset(skip).limit(limit).all()
-    
-    return [
-        JobDescription(
-            id=job.id,
-            title=job.title,
-            company=job.company,
-            description=job.description,
-            requirements=job.requirements or [],
-            preferred_skills=job.preferred_skills or [],
-            location=job.location,
-            salary_range=job.salary_range,
-            priority=job.priority,
-            status=job.status
-        )
-        for job in jobs
-    ]
-
-@router.post("/jobs", response_model=JobDescription)
-async def create_job(job: JobDescription, db: Session = Depends(get_db)):
-    """Create a new job posting."""
-    try:
-        job_db = JobDB(
-            id=job.id,
-            title=job.title,
-            company=job.company,
-            description=job.description,
-            requirements=job.requirements,
-            preferred_skills=job.preferred_skills,
-            location=job.location,
-            salary_range=job.salary_range,
-            priority=job.priority.value,
-            status=job.status.value
-        )
-        
-        db.add(job_db)
-        db.commit()
-        db.refresh(job_db)
-        
-        return job
-    except Exception as e:
-        logger.error(f"Error creating job: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to create job: {str(e)}")
 
 @router.get("/health")
 async def health_check():

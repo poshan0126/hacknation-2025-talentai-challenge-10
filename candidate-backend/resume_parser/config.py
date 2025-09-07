@@ -36,7 +36,7 @@ class LLMConfig:
         # Groq API Configuration
         # These settings control the Groq cloud-based LLM service
         self.groq_api_key = os.getenv("GROQ_API_KEY")  # Required for Groq API access
-        self.groq_model = os.getenv("RESUME_GROQ_MODEL", "llama3-8b-8192")  # Model to use
+        self.groq_model = os.getenv("RESUME_GROQ_MODEL", "llama-3.1-8b-instant")  # Model to use
         self.groq_max_tokens = int(os.getenv("RESUME_GROQ_MAX_TOKENS", "500"))  # Max output length
         self.groq_temperature = float(os.getenv("RESUME_GROQ_TEMPERATURE", "0.3"))  # Creativity level (0.0-1.0)
         

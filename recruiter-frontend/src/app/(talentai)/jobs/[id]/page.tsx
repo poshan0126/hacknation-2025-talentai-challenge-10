@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -28,8 +28,15 @@ import {
   Sparkles,
   Loader2,
   RefreshCw,
+  Play,
+  Pause,
+  Archive,
+  Eye,
 } from "lucide-react";
+import axios from "axios";
+import { authService } from "@/services/auth-api";
 import { cn } from "@/lib/utils";
+import { apiConfig } from "@/config/api";
 import { 
   RecommendationAPIClient, 
   convertCandidateToUIFormat,
@@ -42,9 +49,14 @@ interface Candidate {
   score: number;
   skills: string[];
   experience: number;
-  status: "recommended" | "shortlisted" | "rejected" | "hired";
+  status: "applicants" | "recommended" | "shortlisted" | "rejected" | "hired";
   appliedDate: string;
   assessmentScore?: number;
+  title?: string;
+  location?: string;
+  summary?: string;
+  anonymous_id?: string;
+  name?: string;
 }
 
 interface JobDetails {
@@ -57,8 +69,8 @@ interface JobDetails {
   postedDate: string;
   expiryDate: string;
   applicants: number;
-  status: "active" | "expired" | "draft" | "closed";
-  urgency: "high" | "medium" | "low";
+  status: "draft" | "active" | "paused" | "filled" | "closed";
+  urgency: "high" | "medium" | "low" | "urgent";
   description: string;
   requirements: string[];
   responsibilities: string[];
@@ -68,233 +80,265 @@ interface JobDetails {
 export default function JobDetailsPage() {
   const params = useParams();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const backTab = searchParams.get('tab') || 'active';
+  const initialFilter = searchParams.get('filter') as "applicants" | "recommended" | "shortlisted" | "hired" | null;
   const [isDescriptionMinimized, setIsDescriptionMinimized] = useState(false);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selectedCandidates, setSelectedCandidates] = useState<Set<string>>(new Set());
-  const [filter, setFilter] = useState<"all" | "recommended" | "shortlisted" | "rejected">("all");
+  const [filter, setFilter] = useState<"applicants" | "recommended" | "shortlisted" | "hired">(initialFilter || "applicants");
   const [expiredFilter, setExpiredFilter] = useState<"all" | "hired" | "shortlisted">("all");
   
-  // API integration states (temporarily disabled)
+  // API integration states
   const [isLoadingCandidates, setIsLoadingCandidates] = useState(false);
   const [recommendationError, setRecommendationError] = useState<string | null>(null);
   const [hasSearchedCandidates, setHasSearchedCandidates] = useState(false);
+  const [job, setJob] = useState<JobDetails | null>(null);
+  const [isLoadingJob, setIsLoadingJob] = useState(true);
 
-  // Mock job details
-  const job: JobDetails = {
-    id: params.id as string,
-    title: "Senior Full-Stack Developer",
-    department: "Engineering",
-    location: "San Francisco, CA",
-    type: "full-time",
-    salary: "$120k - $180k",
-    postedDate: "2024-01-15",
-    expiryDate: "2024-02-15",
-    applicants: 47,
-    status: params.id === "5" || params.id === "6" ? "expired" : "active",
-    urgency: "high",
-    description: "We are looking for an experienced Full-Stack Developer to join our engineering team. You will be responsible for developing and maintaining web applications using modern technologies. The ideal candidate has strong experience with React, Node.js, and cloud services.",
-    requirements: [
-      "5+ years of experience in full-stack development",
-      "Strong proficiency in JavaScript/TypeScript",
-      "Experience with React, Node.js, and modern web frameworks",
-      "Knowledge of cloud services (AWS/GCP/Azure)",
-      "Experience with database design and optimization",
-      "Strong problem-solving and communication skills",
-    ],
-    responsibilities: [
-      "Design and develop scalable web applications",
-      "Collaborate with cross-functional teams",
-      "Write clean, maintainable code",
-      "Participate in code reviews and technical discussions",
-      "Mentor junior developers",
-      "Contribute to architectural decisions",
-    ],
-    benefits: [
-      "Competitive salary and equity",
-      "Health, dental, and vision insurance",
-      "Flexible work arrangements",
-      "Professional development budget",
-      "Generous PTO policy",
-    ],
-  };
+  // Fetch job details from API
+  useEffect(() => {
+    const fetchJobDetails = async () => {
+      if (!params.id) return;
+      
+      try {
+        setIsLoadingJob(true);
+        const response = await axios.get(
+          `${apiConfig.endpoints.jobs}/${params.id}`,
+          { headers: authService.getAuthHeaders() }
+        );
+        const apiJob = response.data;
+        
+        const jobDetails: JobDetails = {
+          id: apiJob.id,
+          title: apiJob.title,
+          department: apiJob.company || 'Unknown Department',
+          location: apiJob.location,
+          type: apiJob.job_type,
+          salary: apiJob.salary_range ? 
+            `$${apiJob.salary_range.min}k - $${apiJob.salary_range.max}k` : 'Not specified',
+          postedDate: apiJob.created_at ? 
+            new Date(apiJob.created_at).toISOString().split('T')[0] : '',
+          expiryDate: apiJob.expiry_date ? 
+            new Date(apiJob.expiry_date).toISOString().split('T')[0] : '',
+          applicants: apiJob.applicants_count || 0,
+          status: apiJob.status,
+          urgency: apiJob.priority,
+          description: apiJob.description,
+          requirements: apiJob.requirements || [],
+          responsibilities: apiJob.responsibilities || [],
+          benefits: apiJob.benefits || []
+        };
+        
+        setJob(jobDetails);
+      } catch (error) {
+        console.error('Error fetching job details:', error);
+      } finally {
+        setIsLoadingJob(false);
+      }
+    };
+    
+    fetchJobDetails();
+  }, [params.id]);
 
-  // Function to fetch candidates from recommendation API
-  const fetchRecommendedCandidates = async () => {
-    if (job.status === "expired") return; // Don't fetch for expired jobs
+  // Function to fetch candidates based on filter
+  const fetchCandidates = async (candidateFilter?: string) => {
+    if (!job) return;
     
     setIsLoadingCandidates(true);
     setRecommendationError(null);
     
     try {
-      // Convert job details to API format
-      const apiJob: APIJobDescription = {
-        id: job.id,
-        title: job.title,
-        company: job.department, // Using department as company
-        description: job.description,
-        requirements: job.requirements,
-        preferred_skills: job.benefits, // Map benefits to preferred skills
-        location: job.location,
-      };
+      // Determine which API endpoint to call based on filter
+      const filterToUse = candidateFilter || filter;
+      
+      // Use recommendation engine for "recommended" tab
+      if (filterToUse === 'recommended') {
+        // Convert job details to API format for recommendation engine
+        // The API expects ALL job fields, not just a subset
+        const apiJob: any = {
+          id: job.id,
+          title: job.title,
+          company: job.department,
+          description: job.description || "",
+          requirements: job.requirements || [],
+          preferred_skills: job.benefits || [],
+          responsibilities: job.responsibilities || [],
+          benefits: job.benefits || [],
+          location: job.location || "",
+          salary_range: job.salary?.includes('$') 
+            ? { 
+                min: parseInt(job.salary.match(/\$(\d+)k/)?.[1] || '120'),
+                max: parseInt(job.salary.match(/- \$(\d+)k/)?.[1] || '180'),
+                currency: 'USD' 
+              }
+            : { min: 0, max: 0, currency: 'USD' },
+          job_type: job.type || "full-time",
+          work_arrangement: "hybrid",
+          experience_level: "senior",
+          priority: job.urgency || "medium",
+          status: job.status || "active",
+          applicants_count: job.applicants || 0
+        };
 
-      // Create recommendation request
-      const request: RecommendationRequest = {
-        job: apiJob,
-        top_n: 10,
-        include_summary: true,
-      };
+        // Create recommendation request
+        const request: any = {
+          job: apiJob,
+          top_n: 10,
+          include_summary: true,
+        };
 
-      console.log('🔍 Fetching real candidates from database for job:', apiJob.title);
+        console.log('🔍 Fetching recommended candidates from AI engine for job:', apiJob.title);
+        
+        // Call recommendation API (static method)
+        const response = await RecommendationAPIClient.searchCandidates(request);
+        
+        if (response.candidates && response.candidates.length > 0) {
+          const convertedCandidates = response.candidates.map((c: any, index: number) => 
+            convertCandidateToUIFormat(c, index)
+          );
+          setCandidates(convertedCandidates);
+          setHasSearchedCandidates(true);
+        } else {
+          setCandidates([]);
+          setHasSearchedCandidates(true);
+        }
+      } else {
+        // Use database API for other tabs (applicants, shortlisted, hired)
+        let endpoint = `${apiConfig.endpoints.jobs}/${job.id}/candidates`;
+        
+        // Add specific endpoint based on filter
+        if (filterToUse === 'applicants') {
+          endpoint += '/applicants';
+        } else if (filterToUse === 'shortlisted') {
+          endpoint += '/shortlisted';
+        } else if (filterToUse === 'hired') {
+          endpoint += '/hired';
+        }
+        
+        // Fetch candidates from the appropriate endpoint
+        const response = await axios.get(endpoint, {
+          headers: authService.getAuthHeaders()
+        });
+        
+        // Map the response to our UI format
+        const fetchedCandidates = response.data.map((candidate: any) => ({
+          id: candidate.id,
+          score: candidate.score || 0,
+          skills: candidate.skills || [],
+          experience: candidate.experience_years || 0,
+          status: candidate.status,
+          location: candidate.location,
+          title: candidate.title,
+          summary: candidate.summary,
+          anonymous_id: candidate.anonymous_id,
+          appliedDate: candidate.applied_at || candidate.recommended_at || new Date().toISOString()
+        }));
+        
+        setCandidates(fetchedCandidates);
+        setHasSearchedCandidates(true);
+      }
+    } catch (error: any) {
+      console.error('Error fetching candidates:', error);
       
-      // Call recommendation API
-      const response = await RecommendationAPIClient.searchCandidates(request);
-      
-      console.log('✅ API Response:', response);
-      
-      // Convert API candidates to UI format
-      const uiCandidates = response.candidates.map(convertCandidateToUIFormat);
-      
-      setCandidates(uiCandidates);
-      setHasSearchedCandidates(true);
-      
-      console.log(`🎯 Successfully fetched ${uiCandidates.length} real candidates from database`);
-      
-    } catch (error) {
-      console.error('❌ Error fetching candidates:', error);
-      setRecommendationError(
-        error instanceof Error 
-          ? `Failed to fetch candidates: ${error.message}` 
-          : 'Failed to fetch candidates from recommendation service'
-      );
+      // If no candidates found, set empty array
+      if (error.response?.status === 404) {
+        setCandidates([]);
+        setHasSearchedCandidates(true);
+      } else {
+        setRecommendationError(error.response?.data?.detail || error.message || 'Failed to fetch candidates');
+        setCandidates([]);
+      }
     } finally {
       setIsLoadingCandidates(false);
     }
   };
-
-  // Mock candidates data (fallback for expired jobs or API failure)
-  const loadMockCandidates = () => {
-    if (job.status === "expired") {
-      // For expired jobs, show shortlisted and hired candidates
-      setCandidates([
-        {
-          id: "CAND-7823",
-          score: 95,
-          skills: ["React", "Node.js", "AWS", "TypeScript"],
-          experience: 6,
-          status: "hired",
-          appliedDate: "2024-01-16",
-          assessmentScore: 92,
-        },
-        {
-          id: "CAND-4521",
-          score: 88,
-          skills: ["React", "Python", "Docker", "PostgreSQL"],
-          experience: 5,
-          status: "shortlisted",
-          appliedDate: "2024-01-17",
-          assessmentScore: 85,
-        },
-        {
-          id: "CAND-9234",
-          score: 85,
-          skills: ["Vue.js", "Node.js", "MongoDB", "AWS"],
-          experience: 4,
-          status: "shortlisted",
-          appliedDate: "2024-01-18",
-          assessmentScore: 83,
-        },
-        {
-          id: "CAND-1122",
-          score: 82,
-          skills: ["Angular", "Node.js", "AWS", "MySQL"],
-          experience: 5,
-          status: "shortlisted",
-          appliedDate: "2024-01-19",
-          assessmentScore: 80,
-        },
-        {
-          id: "CAND-3344",
-          score: 79,
-          skills: ["React", "Java", "Spring Boot", "PostgreSQL"],
-          experience: 4,
-          status: "shortlisted",
-          appliedDate: "2024-01-20",
-          assessmentScore: 78,
-        },
-      ]);
-    } else {
-      // For active jobs, show recommended candidates
-      setCandidates([
-        {
-          id: "CAND-1234",
-          score: 92,
-          skills: ["React", "Node.js", "AWS", "TypeScript"],
-          experience: 6,
-          status: "recommended",
-          appliedDate: "2024-01-16",
-          assessmentScore: 89,
-        },
-        {
-          id: "CAND-5678",
-          score: 88,
-          skills: ["React", "Python", "Docker", "PostgreSQL"],
-          experience: 5,
-          status: "recommended",
-          appliedDate: "2024-01-17",
-          assessmentScore: 85,
-        },
-        {
-          id: "CAND-9012",
-          score: 85,
-          skills: ["Vue.js", "Node.js", "MongoDB", "AWS"],
-          experience: 4,
-          status: "shortlisted",
-          appliedDate: "2024-01-18",
-          assessmentScore: 83,
-        },
-        {
-          id: "CAND-3456",
-          score: 82,
-          skills: ["Angular", "Java", "Spring Boot", "MySQL"],
-          experience: 7,
-          status: "recommended",
-          appliedDate: "2024-01-19",
-          assessmentScore: 80,
-        },
-        {
-          id: "CAND-7890",
-          score: 78,
-          skills: ["React", "Ruby on Rails", "Redis", "PostgreSQL"],
-          experience: 3,
-          status: "rejected",
-          appliedDate: "2024-01-20",
-          assessmentScore: 75,
-        },
-      ]);
-    }
+  
+  // Legacy function for compatibility - redirects to new function
+  const fetchRecommendedCandidates = async () => {
+    await fetchCandidates('recommended');
   };
 
-  // useEffect to trigger candidate loading - FETCH REAL CANDIDATES FROM DATABASE
-  useEffect(() => {
-    console.log('📋 Job Details Page Loading - Job Status:', job.status);
-    
-    if (job.status === "expired") {
-      console.log('📊 Loading mock data for expired job');
-      loadMockCandidates();
-    } else {
-      console.log('🔥 FETCHING REAL CANDIDATES FROM DATABASE API!');
-      fetchRecommendedCandidates();
-    }
-  }, [job.status]);
 
-  const handleShortlist = (candidateId: string) => {
-    setCandidates(prev =>
-      prev.map(c =>
-        c.id === candidateId
-          ? { ...c, status: c.status === "shortlisted" ? "recommended" : "shortlisted" }
-          : c
-      )
-    );
+  // Update URL when filter changes
+  const updateFilterInUrl = (newFilter: typeof filter) => {
+    const current = new URLSearchParams(searchParams.toString());
+    current.set('filter', newFilter);
+    if (backTab) {
+      current.set('tab', backTab);
+    }
+    // Use replace to avoid adding to history stack
+    router.replace(`/jobs/${params.id}?${current.toString()}`, { scroll: false });
+    setFilter(newFilter);
+  };
+
+  // useEffect to trigger candidate loading when job or filter changes
+  useEffect(() => {
+    if (job && (job.status === 'active' || job.status === 'filled' || job.status === 'closed')) {
+      console.log('📋 Job Details Page Loading - Job Status:', job.status);
+      console.log(`🔥 FETCHING ${filter.toUpperCase()} CANDIDATES FROM DATABASE API!`);
+      fetchCandidates(filter);
+    }
+  }, [job, filter]);
+
+  // Set appropriate filter based on job status (only if no filter in URL)
+  useEffect(() => {
+    if (job && !initialFilter) {
+      let defaultFilter: typeof filter = 'recommended';
+      if (job.status === 'closed' || job.status === 'filled') {
+        defaultFilter = 'shortlisted'; // Default to shortlisted for closed and filled jobs
+      } else if (job.status === 'active') {
+        defaultFilter = 'recommended'; // Default to AI recommendations for active jobs
+      }
+      
+      // Update the URL with the default filter
+      const current = new URLSearchParams(searchParams.toString());
+      current.set('filter', defaultFilter);
+      if (backTab) {
+        current.set('tab', backTab);
+      }
+      router.replace(`/jobs/${params.id}?${current.toString()}`, { scroll: false });
+      setFilter(defaultFilter);
+    }
+  }, [job?.status, initialFilter, searchParams, backTab, params.id, router]);
+
+  const handleShortlist = async (candidateId: string) => {
+    try {
+      // Find the candidate from current list
+      const candidate = candidates.find(c => c.id === candidateId);
+      if (!candidate) return;
+      
+      const newStatus = candidate.status === "shortlisted" ? "recommended" : "shortlisted";
+      
+      // If candidate is from recommendation API, first add them to the job
+      if (filter === 'recommended' && candidate.status === 'recommended') {
+        // First, add candidate to the job in database
+        await axios.post(
+          `${apiConfig.endpoints.jobs}/${job?.id}/candidates/add?candidate_id=${candidateId}&status=shortlisted&score=${candidate.score}`,
+          {},
+          { headers: authService.getAuthHeaders() }
+        );
+      } else {
+        // Update existing candidate status in database
+        await axios.post(
+          `${apiConfig.endpoints.jobs}/${job?.id}/candidates/${candidateId}/status`,
+          { status: newStatus },
+          { headers: authService.getAuthHeaders() }
+        );
+      }
+      
+      // Update local state
+      setCandidates(prev =>
+        prev.map(c =>
+          c.id === candidateId
+            ? { ...c, status: newStatus }
+            : c
+        )
+      );
+    } catch (error: any) {
+      console.error('Error updating candidate status:', error);
+      setRecommendationError(error.response?.data?.detail || 'Failed to update candidate status');
+    }
   };
 
   const handleReject = (candidateId: string) => {
@@ -307,15 +351,110 @@ export default function JobDetailsPage() {
     );
   };
 
-  const handleBulkShortlist = () => {
+  const handleHire = (candidateId: string) => {
     setCandidates(prev =>
       prev.map(c =>
-        selectedCandidates.has(c.id)
-          ? { ...c, status: "shortlisted" }
+        c.id === candidateId
+          ? { ...c, status: "hired" }
           : c
       )
     );
-    setSelectedCandidates(new Set());
+  };
+
+  const handleBulkShortlist = async () => {
+    try {
+      // Update each selected candidate in the database
+      const updatePromises = Array.from(selectedCandidates).map(candidateId => {
+        const candidate = candidates.find(c => c.id === candidateId);
+        
+        // If candidate is from recommendation API, first add them to the job
+        if (filter === 'recommended' && candidate?.status === 'recommended') {
+          return axios.post(
+            `${apiConfig.endpoints.jobs}/${job?.id}/candidates/add?candidate_id=${candidateId}&status=shortlisted&score=${candidate?.score || 0}`,
+            {},
+            { headers: authService.getAuthHeaders() }
+          );
+        } else {
+          // Update existing candidate status
+          return axios.post(
+            `${apiConfig.endpoints.jobs}/${job?.id}/candidates/${candidateId}/status`,
+            { status: "shortlisted" },
+            { headers: authService.getAuthHeaders() }
+          );
+        }
+      });
+      
+      await Promise.all(updatePromises);
+      
+      // Update local state
+      setCandidates(prev =>
+        prev.map(c =>
+          selectedCandidates.has(c.id)
+            ? { ...c, status: "shortlisted" }
+            : c
+        )
+      );
+      setSelectedCandidates(new Set());
+    } catch (error: any) {
+      console.error('Error bulk shortlisting candidates:', error);
+      setRecommendationError(error.response?.data?.detail || 'Failed to shortlist selected candidates');
+    }
+  };
+
+  // Handle job status changes
+  const updateJobStatus = async (newStatus: string) => {
+    if (!job) return;
+    
+    try {
+      const salaryRange = job.salary.includes('$') 
+        ? { 
+            min: parseInt(job.salary.match(/\$(\d+)k/)?.[1] || '120'),
+            max: parseInt(job.salary.match(/- \$(\d+)k/)?.[1] || '180'),
+            currency: 'USD' 
+          }
+        : { min: 0, max: 0, currency: 'USD' };
+
+      const updatedJobData = {
+        id: job.id,
+        title: job.title,
+        company: job.department,
+        description: job.description,
+        requirements: job.requirements,
+        preferred_skills: job.benefits, // Map benefits to preferred skills for now
+        responsibilities: job.responsibilities,
+        benefits: job.benefits,
+        location: job.location,
+        salary_range: salaryRange,
+        job_type: job.type,
+        work_arrangement: 'hybrid',
+        experience_level: 'senior',
+        priority: job.urgency,
+        status: newStatus,
+        expiry_date: job.expiryDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        applicants_count: job.applicants
+      };
+      
+      await axios.put(
+        `${apiConfig.endpoints.jobs}/${job.id}`,
+        updatedJobData,
+        { headers: authService.getAuthHeaders() }
+      );
+      
+      setJob({ ...job, status: newStatus as any });
+      
+      // If moved to active, fetch candidates
+      if (newStatus === 'active') {
+        fetchRecommendedCandidates();
+      } else {
+        // Clear candidates for non-active jobs (except closed which can show candidates)
+        if (newStatus !== 'closed') {
+          setCandidates([]);
+          setHasSearchedCandidates(false);
+        }
+      }
+    } catch (error) {
+      console.error('Error updating job status:', error);
+    }
   };
 
   const toggleCandidateSelection = (candidateId: string) => {
@@ -329,11 +468,12 @@ export default function JobDetailsPage() {
   };
 
   const filteredCandidates = candidates.filter(c => {
-    if (job.status === "expired") {
-      if (expiredFilter === "all") return true;
-      return c.status === expiredFilter;
+    if (!job) return false;
+    
+    if (job.status === "closed" || job.status === "filled") {
+      // For closed and filled jobs, only show hired and shortlisted candidates
+      return c.status === filter && (filter === "hired" || filter === "shortlisted");
     } else {
-      if (filter === "all") return true;
       return c.status === filter;
     }
   });
@@ -346,6 +486,8 @@ export default function JobDetailsPage() {
         return <Star className="h-4 w-4 text-amber-600" />;
       case "rejected":
         return <XCircle className="h-4 w-4 text-red-600" />;
+      case "applicants":
+        return <Users className="h-4 w-4 text-blue-600" />;
       default:
         return <Sparkles className="h-4 w-4 text-[#667eea]" />;
     }
@@ -357,6 +499,7 @@ export default function JobDetailsPage() {
       shortlisted: "border-amber-200 bg-amber-50 text-amber-700",
       rejected: "border-red-200 bg-red-50 text-red-700",
       recommended: "border-[#667eea]/20 bg-[#667eea]/10 text-[#667eea]",
+      applicants: "border-blue-200 bg-blue-50 text-blue-700",
     };
 
     return (
@@ -365,6 +508,38 @@ export default function JobDetailsPage() {
       </Badge>
     );
   };
+
+  if (isLoadingJob) {
+    return (
+      <div className="px-8 py-6">
+        <div className="flex items-center justify-center py-12">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="h-8 w-8 animate-spin text-[#667eea]" />
+            <p className="text-sm text-gray-600">Loading job details...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!job) {
+    return (
+      <div className="px-8 py-6">
+        <div className="flex items-center justify-center py-12">
+          <div className="text-center">
+            <AlertCircle className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+            <p className="text-gray-600">Job not found</p>
+            <Button 
+              onClick={() => router.push(`/dashboard?tab=${backTab}`)}
+              className="mt-4 rounded-lg bg-gradient-to-r from-[#667eea] to-[#764ba2] text-white hover:opacity-90"
+            >
+              Go Back
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="px-8 py-6">
@@ -375,7 +550,7 @@ export default function JobDetailsPage() {
             variant="ghost"
             size="icon"
             className="rounded-lg hover:bg-gray-100"
-            onClick={() => router.back()}
+            onClick={() => router.push(`/dashboard?tab=${backTab}`)}
           >
             <ArrowLeft className="h-5 w-5" />
           </Button>
@@ -400,16 +575,125 @@ export default function JobDetailsPage() {
         
         <div className="flex items-center gap-2">
           <Badge className={cn(
-            "rounded-md px-3 py-1.5",
-            job.status === "active" 
-              ? "border-green-200 bg-green-50 text-green-700"
-              : "border-gray-200 bg-gray-50 text-gray-600"
+            "rounded-md px-3 py-1.5 capitalize",
+            job.status === "active" ? "border-green-200 bg-green-50 text-green-700" :
+            job.status === "draft" ? "border-yellow-200 bg-yellow-50 text-yellow-700" :
+            job.status === "paused" ? "border-orange-200 bg-orange-50 text-orange-700" :
+            job.status === "filled" ? "border-blue-200 bg-blue-50 text-blue-700" :
+            "border-gray-200 bg-gray-50 text-gray-600"
           )}>
-            {job.status === "active" ? "Active" : "Expired"}
+            {job.status}
           </Badge>
+          
+          {/* Status transition buttons */}
+          {job.status === "draft" && (
+            <>
+              <Button 
+                onClick={() => router.push(`/jobs/new?edit=${job.id}`)}
+                variant="outline"
+                className="rounded-lg"
+              >
+                <FileText className="h-4 w-4 mr-2" />
+                Edit Job
+              </Button>
+              <Button 
+                onClick={() => updateJobStatus("active")}
+                className="rounded-lg bg-green-600 text-white hover:bg-green-700"
+              >
+                <Play className="h-4 w-4 mr-2" />
+                Activate Job
+              </Button>
+            </>
+          )}
+          
           {job.status === "active" && (
-            <Button className="rounded-lg bg-gradient-to-r from-[#667eea] to-[#764ba2] text-white hover:opacity-90">
-              Edit Job
+            <>
+              <Button 
+                onClick={() => updateJobStatus("paused")}
+                variant="outline"
+                className="rounded-lg border-orange-300 text-orange-600 hover:bg-orange-50"
+              >
+                <Pause className="h-4 w-4 mr-2" />
+                Pause Job
+              </Button>
+              <Button 
+                onClick={() => updateJobStatus("filled")}
+                variant="outline"
+                className="rounded-lg border-blue-300 text-blue-600 hover:bg-blue-50"
+              >
+                Mark as Filled
+              </Button>
+              <Button 
+                onClick={() => updateJobStatus("closed")}
+                variant="outline"
+                className="rounded-lg border-gray-300 text-gray-600 hover:bg-gray-50"
+              >
+                <Archive className="h-4 w-4 mr-2" />
+                Close Job
+              </Button>
+              <Button 
+                onClick={() => updateJobStatus("draft")}
+                variant="outline"
+                className="rounded-lg"
+              >
+                Move to Draft
+              </Button>
+            </>
+          )}
+          
+          {job.status === "paused" && (
+            <>
+              <Button 
+                onClick={() => updateJobStatus("active")}
+                className="rounded-lg bg-green-600 text-white hover:bg-green-700"
+              >
+                <Play className="h-4 w-4 mr-2" />
+                Resume Job
+              </Button>
+              <Button 
+                onClick={() => updateJobStatus("filled")}
+                variant="outline"
+                className="rounded-lg border-blue-300 text-blue-600 hover:bg-blue-50"
+              >
+                Mark as Filled
+              </Button>
+              <Button 
+                onClick={() => updateJobStatus("closed")}
+                variant="outline"
+                className="rounded-lg border-gray-300 text-gray-600 hover:bg-gray-50"
+              >
+                <Archive className="h-4 w-4 mr-2" />
+                Close Job
+              </Button>
+              <Button 
+                onClick={() => updateJobStatus("draft")}
+                variant="outline"
+                className="rounded-lg"
+              >
+                Move to Draft
+              </Button>
+            </>
+          )}
+          
+          {job.status === "filled" && (
+            <Button 
+              onClick={() => updateJobStatus("closed")}
+              variant="outline"
+              className="rounded-lg border-gray-300 text-gray-600 hover:bg-gray-50"
+            >
+              <Archive className="h-4 w-4 mr-2" />
+              Close Job
+            </Button>
+          )}
+          
+          {job.status === "closed" && (
+            <Button 
+              onClick={() => updateJobStatus("active")}
+              variant="outline"
+              className="rounded-lg border-green-300 text-green-600 hover:bg-green-50"
+            >
+              <Play className="h-4 w-4 mr-2" />
+              Reopen Job
             </Button>
           )}
         </div>
@@ -503,12 +787,13 @@ export default function JobDetailsPage() {
         )}
       </Card>
 
-      {/* Candidates Section */}
+      {/* Candidates Section - Show for active, filled, and closed jobs */}
+      {(job.status === "active" || job.status === "filled" || job.status === "closed") && (
       <div>
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-4">
             <h2 className="text-xl font-semibold text-gray-900">
-              {job.status === "expired" ? "Final Candidates" : "Recommended Candidates"}
+              Candidates
             </h2>
             
             {/* Loading indicator */}
@@ -519,25 +804,29 @@ export default function JobDetailsPage() {
               </div>
             )}
             
-            {/* Refresh button for active jobs */}
-            {job.status === "active" && !isLoadingCandidates && hasSearchedCandidates && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={fetchRecommendedCandidates}
-                className="rounded-lg"
-              >
-                <RefreshCw className="h-4 w-4 mr-1" />
-                Refresh
-              </Button>
-            )}
-            
             {job.status === "active" ? (
               <div className="flex rounded-lg border border-gray-200 bg-white p-1">
-                {(["all", "recommended", "shortlisted", "rejected"] as const).map((f) => (
+                {(["applicants", "recommended", "shortlisted", "hired"] as const).map((f) => (
                   <button
                     key={f}
-                    onClick={() => setFilter(f)}
+                    onClick={() => updateFilterInUrl(f)}
+                    className={cn(
+                      "px-3 py-1 rounded-md text-sm font-medium capitalize transition-all",
+                      filter === f
+                        ? "bg-gradient-to-r from-[#667eea] to-[#764ba2] text-white"
+                        : "text-gray-600 hover:text-gray-900"
+                    )}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            ) : (job.status === "closed" || job.status === "filled") ? (
+              <div className="flex rounded-lg border border-gray-200 bg-white p-1">
+                {(["shortlisted", "hired"] as const).map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => updateFilterInUrl(f)}
                     className={cn(
                       "px-3 py-1 rounded-md text-sm font-medium capitalize transition-all",
                       filter === f
@@ -682,7 +971,13 @@ export default function JobDetailsPage() {
                     )}
                     <div>
                       <p className="font-semibold text-gray-900">{candidate.id}</p>
-                      <p className="text-xs text-gray-500">Applied {new Date(candidate.appliedDate).toLocaleDateString()}</p>
+                      <p className="text-xs text-gray-500">
+                        {candidate.status === "recommended" ? "Recommended" : "Applied"} {
+                          candidate.appliedDate 
+                            ? new Date(candidate.appliedDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                            : "Recently"
+                        }
+                      </p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -759,14 +1054,24 @@ export default function JobDetailsPage() {
                       </Button>
                     )}
                     {candidate.status === "shortlisted" && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleShortlist(candidate.id)}
-                        className="flex-1 rounded-lg"
-                      >
-                        Remove from Shortlist
-                      </Button>
+                      <>
+                        <Button
+                          size="sm"
+                          onClick={() => router.push(`/candidates/${candidate.id}?job=${job.id}&filter=${filter}&tab=${backTab}`)}
+                          className="flex-1 rounded-lg bg-gradient-to-r from-[#667eea] to-[#764ba2] text-white hover:opacity-90"
+                        >
+                          <Eye className="h-3.5 w-3.5 mr-1" />
+                          Show Details
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleShortlist(candidate.id)}
+                          className="flex-1 rounded-lg"
+                        >
+                          Unshortlist
+                        </Button>
+                      </>
                     )}
                     {candidate.status !== "rejected" && candidate.status !== "shortlisted" && (
                       <Button
@@ -819,6 +1124,7 @@ export default function JobDetailsPage() {
           </Card>
         )}
       </div>
+      )}
     </div>
   );
 }

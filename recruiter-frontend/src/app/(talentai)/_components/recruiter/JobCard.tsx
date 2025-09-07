@@ -35,12 +35,12 @@ export interface Job {
   postedDate: string;
   expiryDate: string;
   applicants: number;
-  status: "active" | "expired" | "draft" | "closed";
+  status: "draft" | "active" | "paused" | "filled" | "closed";
   urgency: "high" | "medium" | "low";
   description?: string;
 }
 
-export default function JobCard({ job }: { job: Job }) {
+export default function JobCard({ job, currentTab }: { job: Job, currentTab?: string }) {
   const router = useRouter();
   const daysLeft = React.useMemo(() => {
     const expiry = new Date(job.expiryDate);
@@ -66,7 +66,7 @@ export default function JobCard({ job }: { job: Job }) {
   return (
     <Card className={cn(
       "border-gray-200 bg-white shadow-sm hover:shadow-md transition-all",
-      job.status === "expired" && "opacity-75"
+      (job.status === "closed" || job.status === "filled") && "opacity-75"
     )}>
       <CardContent className="p-6">
         {/* Header */}
@@ -151,17 +151,22 @@ export default function JobCard({ job }: { job: Job }) {
               <Calendar className="h-3.5 w-3.5" />
               Posted {new Date(job.postedDate).toLocaleDateString()}
             </span>
-            {job.status === "expired" && (
+            {(job.status === "closed" || job.status === "filled") && (
               <span className="flex items-center gap-1 text-red-600">
                 <Clock className="h-3.5 w-3.5" />
-                Expired
+                {job.status === "filled" ? "Filled" : "Closed"}
               </span>
             )}
           </div>
           
           <Button 
             size="sm" 
-            onClick={() => router.push(`/jobs/${job.id}`)}
+            onClick={() => {
+              const url = currentTab 
+                ? `/jobs/${job.id}?tab=${currentTab}`
+                : `/jobs/${job.id}`;
+              router.push(url);
+            }}
             className={cn(
               "rounded-lg",
               job.status === "active" 

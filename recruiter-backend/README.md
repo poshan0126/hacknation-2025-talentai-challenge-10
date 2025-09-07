@@ -67,7 +67,7 @@ pip install -r requirements.txt
 ### 2. Set Environment Variables
 
 ```bash
-export DATABASE_URL="sqlite:///./recruiter_talentai.db"
+export DATABASE_URL="sqlite:///./data/recruiter_talentai.db"
 export CANDIDATE_BACKEND_URL="http://localhost:8001"  # Candidate backend API
 export RESUME_DATA_PATH="/path/to/parsed/resume/data"  # Fallback only
 ```

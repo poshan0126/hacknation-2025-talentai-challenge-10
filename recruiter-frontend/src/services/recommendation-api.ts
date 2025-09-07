@@ -20,7 +20,20 @@ export interface JobDescription {
   description: string;
   requirements: string[];
   preferred_skills: string[];
-  location?: string;
+  responsibilities: string[];
+  benefits: string[];
+  location: string;
+  salary_range: {
+    min: number;
+    max: number;
+    currency: string;
+  };
+  job_type: string;
+  work_arrangement: string;
+  experience_level: string;
+  priority: string;
+  status: string;
+  applicants_count: number;
 }
 
 export interface CandidateMatch {
@@ -73,13 +86,17 @@ export class RecommendationAPIClient {
 }
 
 // Utility to convert UI candidate format
-export const convertCandidateToUIFormat = (candidate: CandidateMatch): any => {
+export const convertCandidateToUIFormat = (candidate: CandidateMatch, index: number): any => {
+  // Simulate that some candidates applied directly (not just recommended by AI)
+  // First 2-3 candidates are marked as applicants, rest as recommended
+  const status = index < 2 ? 'applicants' : 'recommended';
+  
   return {
     id: candidate.candidate_id || candidate.name || `CAND-${Math.random().toString(36).substr(2, 4).toUpperCase()}`,
     score: Math.round(candidate.match_score * 100), // Convert 0-1 to 0-100
     skills: candidate.skills_match,
     experience: candidate.experience_years,
-    status: 'recommended',
+    status: status,
     appliedDate: new Date().toISOString(),
     assessmentScore: candidate.match_score ? Math.round(candidate.match_score * 95) : undefined,
     name: candidate.name,

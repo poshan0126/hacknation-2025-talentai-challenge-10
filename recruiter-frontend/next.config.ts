@@ -12,6 +12,14 @@ const nextConfig: NextConfig = {
       static: 180,
     },
   },
+  async rewrites() {
+    return [
+      {
+        source: '/candidate-api/:path*',
+        destination: 'http://localhost:8001/:path*',
+      },
+    ];
+  },
 };
 
 export default nextConfig;

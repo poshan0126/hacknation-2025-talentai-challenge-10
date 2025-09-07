@@ -1,0 +1,143 @@
+#!/bin/bash
+
+echo "🚀 TalentAI - Starting All Development Services"
+echo "=============================================="
+echo ""
+
+# Function to check if a port is available
+check_port() {
+    local port=$1
+    local service=$2
+    if lsof -Pi :$port -sTCP:LISTEN -t >/dev/null; then
+        echo "❌ Port $port is already in use (needed for $service)"
+        echo "   Please stop the service using port $port and try again"
+        echo "   You can find the process with: lsof -i :$port"
+        return 1
+    else
+        echo "✅ Port $port is available for $service"
+        return 0
+    fi
+}
+
+# Function to kill existing processes on our ports
+cleanup_ports() {
+    echo "🧹 Cleaning up existing processes on required ports..."
+    
+    # Kill processes on our required ports
+    for port in 8001 8002 5173 5174; do
+        if lsof -Pi :$port -sTCP:LISTEN -t >/dev/null; then
+            echo "   Killing process on port $port..."
+            lsof -ti:$port | xargs kill -9 2>/dev/null
+        fi
+    done
+    
+    echo "   Cleanup complete!"
+    echo ""
+}
+
+# Check if all required directories exist
+echo "📁 Checking project structure..."
+required_dirs=("candidate-backend" "recruiter-backend" "candidate-frontend" "recruiter-frontend" "data")
+for dir in "${required_dirs[@]}"; do
+    if [ ! -d "$dir" ]; then
+        echo "❌ Required directory '$dir' not found!"
+        exit 1
+    else
+        echo "✅ Found $dir/"
+    fi
+done
+echo ""
+
+# Create data directory if it doesn't exist
+mkdir -p data
+
+# Cleanup existing processes
+cleanup_ports
+
+# Wait a moment for ports to be freed
+sleep 2
+
+# Check ports are available
+echo "🔍 Checking port availability..."
+check_port 8001 "candidate-backend" || exit 1
+check_port 8002 "recruiter-backend" || exit 1  
+check_port 5173 "candidate-frontend" || exit 1
+check_port 5174 "recruiter-frontend" || exit 1
+echo ""
+
+# Start services in the background
+echo "🎯 Starting backend services..."
+
+# Start candidate backend
+echo "   Starting candidate-backend on port 8001..."
+cd candidate-backend
+export DATABASE_URL="sqlite:///../data/talentai.db"
+nohup uvicorn main:app --reload --port 8001 --host 0.0.0.0 > ../logs/candidate-backend.log 2>&1 &
+CANDIDATE_BACKEND_PID=$!
+cd ..
+
+# Start recruiter backend  
+echo "   Starting recruiter-backend on port 8002..."
+cd recruiter-backend
+export DATABASE_URL="sqlite:///../data/recruiter_talentai.db"
+nohup uvicorn main:app --reload --port 8002 --host 0.0.0.0 > ../logs/recruiter-backend.log 2>&1 &
+RECRUITER_BACKEND_PID=$!
+cd ..
+
+# Wait for backends to start
+echo "   Waiting for backends to initialize..."
+sleep 5
+
+echo ""
+echo "🌐 Starting frontend services..."
+
+# Start candidate frontend
+echo "   Starting candidate-frontend on port 5173..."
+cd candidate-frontend
+nohup npm run dev -- --port 5173 --host 0.0.0.0 > ../logs/candidate-frontend.log 2>&1 &
+CANDIDATE_FRONTEND_PID=$!
+cd ..
+
+# Start recruiter frontend
+echo "   Starting recruiter-frontend on port 5174..."
+cd recruiter-frontend  
+nohup npm run dev -- --port 5174 > ../logs/recruiter-frontend.log 2>&1 &
+RECRUITER_FRONTEND_PID=$!
+cd ..
+
+# Create logs directory
+mkdir -p logs
+
+# Wait for services to start
+echo "   Waiting for frontends to build..."
+sleep 10
+
+echo ""
+echo "=============================================="
+echo "✅ All services started successfully!"
+echo ""
+echo "📍 Access Points:"
+echo "   🎯 Candidate Portal:  http://localhost:5173"
+echo "   🏢 Recruiter Portal:   http://localhost:5174"
+echo "   🔧 Candidate API:      http://localhost:8001/docs"
+echo "   🔧 Recruiter API:      http://localhost:8002/docs"
+echo ""
+echo "📊 Service Status:"
+echo "   • candidate-backend:   PID $CANDIDATE_BACKEND_PID"
+echo "   • recruiter-backend:   PID $RECRUITER_BACKEND_PID"
+echo "   • candidate-frontend:  PID $CANDIDATE_FRONTEND_PID"
+echo "   • recruiter-frontend:  PID $RECRUITER_FRONTEND_PID"
+echo ""
+echo "📝 Useful Commands:"
+echo "   View logs:      tail -f logs/<service>.log"
+echo "   Stop all:       ./stop-dev"
+echo "   Check status:   ./status-dev"
+echo ""
+echo "🎉 Happy coding!"
+echo "=============================================="
+
+# Save PIDs for stop script
+echo "$CANDIDATE_BACKEND_PID" > logs/candidate-backend.pid
+echo "$RECRUITER_BACKEND_PID" > logs/recruiter-backend.pid  
+echo "$CANDIDATE_FRONTEND_PID" > logs/candidate-frontend.pid
+echo "$RECRUITER_FRONTEND_PID" > logs/recruiter-frontend.pid

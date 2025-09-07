@@ -37,8 +37,8 @@ class ModelType(Enum):
     GPT_3_5_TURBO = "gpt-3.5-turbo"
     
     # Groq models
-    GROQ_LLAMA3_70B = "llama3-70b-8192"
-    GROQ_LLAMA3_8B = "llama3-8b-8192"
+    GROQ_LLAMA3_70B = "llama-3.1-70b-versatile"
+    GROQ_LLAMA3_8B = "llama-3.1-8b-instant"
     GROQ_MIXTRAL = "mixtral-8x7b-32768"
     GROQ_GEMMA_7B = "gemma-7b-it"
     GROQ_GEMMA2_9B = "gemma2-9b-it"

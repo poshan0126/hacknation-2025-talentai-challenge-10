@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import ProfileSection from '../components/Profile/ProfileSection';
 import LeaderboardSection from '../components/Leaderboard/LeaderboardSection';
 import ChallengeCard from '../components/ChallengeSection/ChallengeCard';
-import { useUser } from '../../contexts/UserContext';
-import UserDropdown from '../../components/UserSelector/UserDropdown';
+import { useAuth } from '../../contexts/AuthContext';
+import jobRecommendationService, { JobRecommendation } from '../../services/jobRecommendationService';
 
 interface ResumeUploadCardProps {
   title: string;
@@ -36,7 +37,7 @@ const ResumeUploadCard: React.FC<ResumeUploadCardProps> = ({ title, subtitle, ac
       formData.append('file', file);
       
       try {
-        const response = await fetch(`/resume/api/user-resume/upload/${userId}`, {
+        const response = await fetch(`/resume/api/user-resume/upload/${authUser.id}`, {
           method: 'POST',
           body: formData
         });
@@ -217,17 +218,48 @@ interface UserHistory {
 }
 
 const CandidateDashboard: React.FC = () => {
-  const { currentUser } = useUser();
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'profile' | 'history' | 'jobs'>('dashboard');
+  const { user: authUser } = useAuth();
+  const navigate = useNavigate();
+  
+  // Initialize activeTab from localStorage or default to 'dashboard'
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'profile' | 'history' | 'jobs'>(() => {
+    const savedTab = localStorage.getItem('talentai_active_tab');
+    return (savedTab as 'dashboard' | 'profile' | 'history' | 'jobs') || 'dashboard';
+  });
+  
   const [userHistory, setUserHistory] = useState<UserHistory | null>(null);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [userStats, setUserStats] = useState<any>(null);
   const [userRank, setUserRank] = useState<number | null>(null);
   const [resumeData, setResumeData] = useState<any>(null);
   const [hasResume, setHasResume] = useState(false);
+  const [jobRecommendations, setJobRecommendations] = useState<JobRecommendation[]>([]);
+  const [isLoadingJobs, setIsLoadingJobs] = useState(false);
+  const [topRecruiters, setTopRecruiters] = useState<any[]>([]);
+  const [isLoadingRecruiters, setIsLoadingRecruiters] = useState(false);
+
+  // Save active tab to localStorage whenever it changes
+  useEffect(() => {
+    localStorage.setItem('talentai_active_tab', activeTab);
+  }, [activeTab]);
+
+  // Handle first-time users - ensure they start on dashboard
+  useEffect(() => {
+    if (authUser) {
+      const savedTab = localStorage.getItem('talentai_active_tab');
+      const hasVisitedBefore = localStorage.getItem('talentai_user_visited');
+      
+      if (!hasVisitedBefore && !savedTab) {
+        // Truly first-time user - set dashboard and mark as visited
+        localStorage.setItem('talentai_user_visited', 'true');
+        setActiveTab('dashboard');
+      }
+      // For all other cases, the useState initialization handles tab persistence
+    }
+  }, [authUser]);
 
   useEffect(() => {
-    if (currentUser) {
+    if (authUser) {
       // Clear cached data when user changes
       setUserStats(null);
       setUserRank(null);
@@ -238,57 +270,129 @@ const CandidateDashboard: React.FC = () => {
       fetchUserStats();
       fetchUserRank();
       fetchResumeStatus();
+      fetchTopRecruiters();
     }
-  }, [currentUser]);
+  }, [authUser]);
 
   const fetchUserStats = async () => {
-    if (!currentUser) return;
+    if (!authUser) return;
     try {
-      const response = await fetch(`/debug/api/users/${currentUser.user_id}/profile`);
-      if (response.ok) {
-        const data = await response.json();
-        setUserStats(data.statistics);
-      }
+      // Since we now have the user data from auth, we can use it directly
+      setUserStats({
+        total_score: authUser.total_score,
+        challenges_completed: authUser.challenges_completed,
+        challenges_attempted: 0, // Not in auth model yet
+        average_score: 0, // Calculate if needed
+        highest_score: 0, // Not tracked yet
+        total_bugs_found: 0, // Not tracked yet
+        total_bugs_missed: 0, // Not tracked yet
+        average_time_seconds: 0, // Not tracked yet
+        member_since: authUser.created_at || '',
+        last_active: new Date().toISOString()
+      });
     } catch (error) {
-      console.error('Error fetching user stats:', error);
+      console.error('Error setting user stats:', error);
     }
   };
 
   const fetchUserRank = async () => {
-    if (!currentUser) return;
+    if (!authUser) return;
     try {
-      const response = await fetch('/debug/api/users/leaderboard');
-      if (response.ok) {
-        const data = await response.json();
-        const userEntry = data.find((entry: any) => entry.user_id === currentUser.user_id);
-        if (userEntry) {
-          setUserRank(userEntry.rank);
-        }
-      }
+      // Use the rank from auth user data
+      setUserRank(authUser.rank || null);
     } catch (error) {
-      console.error('Error fetching user rank:', error);
+      console.error('Error setting user rank:', error);
     }
   };
 
   const fetchResumeStatus = async () => {
-    if (!currentUser) return;
+    if (!authUser) return;
     try {
-      const response = await fetch(`/resume/api/user-resume/profile/${currentUser.user_id}`);
+      // Check resume API directly for user's resume data
+      const response = await fetch(`/resume/api/user-resume/profile/${authUser.id}`);
       if (response.ok) {
-        const result = await response.json();
-        if (result.success && result.has_resume) {
-          setResumeData(result.data);
+        const resumeResult = await response.json();
+        if (resumeResult.success && resumeResult.has_resume && resumeResult.data) {
+          // Use actual saved resume data
+          setResumeData(resumeResult.data);
           setHasResume(true);
+          // Fetch job recommendations when resume is available
+          fetchJobRecommendations(resumeResult.data);
+        } else {
+          // No resume found, set up default state
+          setHasResume(false);
+          setResumeData(null);
+        }
+      } else {
+        // API call failed, fallback to checking auth user
+        if (authUser.resume_url) {
+          setResumeData({
+            // Create mock resume data structure from auth user
+            summary: `${authUser.first_name} ${authUser.last_name} - ${authUser.current_title || 'Professional'}`,
+            skills: authUser.skills || [],
+            experience: authUser.years_of_experience || 0,
+            education: authUser.education || []
+          });
+          setHasResume(true);
+          // Fetch job recommendations when resume is available
+          fetchJobRecommendations({
+            summary: `${authUser.first_name} ${authUser.last_name} - ${authUser.current_title || 'Professional'}`,
+            skills: authUser.skills || [],
+            experience: authUser.years_of_experience || 0,
+            education: authUser.education || []
+          });
+        } else {
+          setHasResume(false);
         }
       }
     } catch (error) {
       console.error('Error fetching resume status:', error);
+      setHasResume(false);
     }
   };
 
-  const handleResumeUploadSuccess = (data: any) => {
+  const fetchJobRecommendations = async (resume: any) => {
+    if (!authUser || !resume) return;
+    setIsLoadingJobs(true);
+    try {
+      const recommendations = await jobRecommendationService.getJobRecommendations(
+        authUser.id,
+        resume
+      );
+      setJobRecommendations(recommendations);
+    } catch (error) {
+      console.error('Error fetching job recommendations:', error);
+    } finally {
+      setIsLoadingJobs(false);
+    }
+  };
+
+  const handleResumeUploadSuccess = async (data: any) => {
     setResumeData(data);
     setHasResume(true);
+    
+    // Resume is already saved by the new upload endpoint
+    console.log('Resume uploaded and saved successfully');
+    
+    // Fetch job recommendations after resume upload
+    fetchJobRecommendations(data);
+  };
+
+  const fetchTopRecruiters = async () => {
+    setIsLoadingRecruiters(true);
+    try {
+      const response = await fetch('/api/jobs/top-recruiters?limit=6');
+      if (response.ok) {
+        const data = await response.json();
+        if (data.success && data.companies) {
+          setTopRecruiters(data.companies);
+        }
+      }
+    } catch (error) {
+      console.error('Error fetching top recruiters:', error);
+    } finally {
+      setIsLoadingRecruiters(false);
+    }
   };
 
   const handleTabChange = (tab: 'dashboard' | 'profile' | 'history' | 'jobs') => {
@@ -296,13 +400,39 @@ const CandidateDashboard: React.FC = () => {
     if (tab === 'history' && !userHistory) {
       fetchUserHistory();
     }
+    // Fetch job recommendations when switching to jobs tab (only if has resume)
+    if (tab === 'jobs' && hasResume && jobRecommendations.length === 0) {
+      fetchJobRecommendations(resumeData);
+    }
   };
 
+
   const fetchUserHistory = async () => {
-    if (!currentUser) return;
+    if (!authUser) return;
     setIsLoadingHistory(true);
     try {
-      const response = await fetch(`/debug/api/users/${currentUser.user_id}/history`);
+      // Since we don't have history in auth system yet, return empty
+      setUserHistory({
+        user_id: authUser.id,
+        display_name: `${authUser.first_name} ${authUser.last_name}`,
+        email: authUser.email || '',
+        statistics: {
+          total_score: authUser.total_score,
+          challenges_completed: authUser.challenges_completed,
+          challenges_attempted: 0,
+          average_score: 0,
+          highest_score: 0,
+          total_bugs_found: 0,
+          total_bugs_missed: 0,
+          average_time_seconds: 0,
+          member_since: authUser.created_at || '',
+          last_active: new Date().toISOString()
+        },
+        history: []
+      });
+      setIsLoadingHistory(false);
+      return;
+      const response = await fetch(`/debug/api/users/${authUser.id}/history`);
       if (response.ok) {
         const data = await response.json();
         setUserHistory(data);
@@ -336,7 +466,7 @@ const CandidateDashboard: React.FC = () => {
     });
   };
 
-  if (!currentUser) {
+  if (!authUser) {
     return (
       <div style={{ 
         minHeight: '100vh', 
@@ -380,7 +510,7 @@ const CandidateDashboard: React.FC = () => {
                   display: 'inline-block',
                   minWidth: 'max-content'
                 }}>
-                  TalentAI Dashboard
+                  {authUser?.first_name}'s Dashboard
                 </h1>
                 <p style={{ color: '#6b7280', margin: '0.25rem 0 0 0' }}>
                   Welcome back! Track your progress and take new challenges
@@ -388,7 +518,7 @@ const CandidateDashboard: React.FC = () => {
               </div>
             </div>
             
-            {/* Navigation Tabs and User Selector */}
+            {/* Navigation Tabs */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
               {/* Navigation Tabs */}
               <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -625,165 +755,110 @@ const CandidateDashboard: React.FC = () => {
                   🎯 Top Recruiters Hiring Now
                 </h2>
                 
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem' }}>
-                  {[
-                    { 
-                      company: 'TechCorp', 
-                      logo: '🏢', 
-                      openings: 12, 
-                      rating: 4.8,
-                      industry: 'Enterprise Software',
-                      employees: '10,000+',
-                      hot: true
-                    },
-                    { 
-                      company: 'InnovateLab', 
-                      logo: '🚀', 
-                      openings: 8, 
-                      rating: 4.6,
-                      industry: 'Startup - Series B',
-                      employees: '50-200'
-                    },
-                    { 
-                      company: 'DataDynamics', 
-                      logo: '📊', 
-                      openings: 15, 
-                      rating: 4.9,
-                      industry: 'Data Analytics',
-                      employees: '1,000-5,000',
-                      hot: true
-                    },
-                    { 
-                      company: 'CloudNine', 
-                      logo: '☁️', 
-                      openings: 6, 
-                      rating: 4.5,
-                      industry: 'Cloud Infrastructure',
-                      employees: '500-1,000'
-                    },
-                    { 
-                      company: 'AIVentures', 
-                      logo: '🤖', 
-                      openings: 10, 
-                      rating: 4.7,
-                      industry: 'Artificial Intelligence',
-                      employees: '200-500',
-                      hot: true
-                    },
-                    { 
-                      company: 'CyberShield', 
-                      logo: '🛡️', 
-                      openings: 7, 
-                      rating: 4.4,
-                      industry: 'Cybersecurity',
-                      employees: '100-500'
-                    },
-                    { 
-                      company: 'FinTechPro', 
-                      logo: '💰', 
-                      openings: 9, 
-                      rating: 4.6,
-                      industry: 'Financial Technology',
-                      employees: '1,000-2,000'
-                    },
-                    { 
-                      company: 'GreenTech', 
-                      logo: '🌱', 
-                      openings: 5, 
-                      rating: 4.3,
-                      industry: 'Clean Technology',
-                      employees: '50-200'
-                    }
-                  ].map((recruiter, index) => (
-                    <div key={index} style={{ 
-                      display: 'flex', 
-                      alignItems: 'flex-start', 
-                      padding: '1rem',
-                      backgroundColor: '#f9fafb',
-                      borderRadius: '0.75rem',
-                      border: '1px solid #e5e7eb',
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                      position: 'relative'
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = '#f3f4f6';
-                      e.currentTarget.style.transform = 'translateY(-2px)';
-                      e.currentTarget.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = '#f9fafb';
-                      e.currentTarget.style.transform = 'translateY(0)';
-                      e.currentTarget.style.boxShadow = 'none';
-                    }}
-                    >
-                      {recruiter.hot && (
+                {isLoadingRecruiters ? (
+                  <div style={{ textAlign: 'center', padding: '3rem', backgroundColor: '#f9fafb', borderRadius: '0.75rem' }}>
+                    <div style={{ fontSize: '1.25rem', color: '#6b7280' }}>Loading companies...</div>
+                  </div>
+                ) : topRecruiters.length > 0 ? (
+                  <>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem' }}>
+                      {topRecruiters.slice(0, 6).map((recruiter, index) => (
+                      <div key={index} style={{ 
+                        display: 'flex', 
+                        alignItems: 'flex-start', 
+                        padding: '1rem',
+                        backgroundColor: '#f9fafb',
+                        borderRadius: '0.75rem',
+                        border: '1px solid #e5e7eb',
+                        cursor: 'pointer',
+                        transition: 'all 0.2s',
+                        position: 'relative'
+                      }}
+                      onClick={() => navigate(`/company/${encodeURIComponent(recruiter.company)}`)}
+                      onMouseEnter={(e) => {
+                        e.currentTarget.style.backgroundColor = '#f3f4f6';
+                        e.currentTarget.style.transform = 'translateY(-2px)';
+                        e.currentTarget.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
+                      }}
+                      onMouseLeave={(e) => {
+                        e.currentTarget.style.backgroundColor = '#f9fafb';
+                        e.currentTarget.style.transform = 'translateY(0)';
+                        e.currentTarget.style.boxShadow = 'none';
+                      }}
+                      >
+                        {recruiter.hot && (
+                          <div style={{ 
+                            position: 'absolute',
+                            top: '-0.5rem',
+                            right: '-0.5rem',
+                            backgroundColor: '#ef4444',
+                            color: 'white',
+                            padding: '0.125rem 0.5rem',
+                            borderRadius: '1rem',
+                            fontSize: '0.625rem',
+                            fontWeight: '600'
+                          }}>
+                            🔥 HOT
+                          </div>
+                        )}
+                        
                         <div style={{ 
-                          position: 'absolute',
-                          top: '-0.5rem',
-                          right: '-0.5rem',
-                          backgroundColor: '#ef4444',
-                          color: 'white',
-                          padding: '0.125rem 0.5rem',
-                          borderRadius: '1rem',
-                          fontSize: '0.625rem',
-                          fontWeight: '600'
+                          fontSize: '2rem', 
+                          marginRight: '1rem',
+                          backgroundColor: 'white',
+                          padding: '0.5rem',
+                          borderRadius: '0.5rem',
+                          boxShadow: '0 1px 3px rgba(0,0,0,0.1)'
                         }}>
-                          🔥 HOT
+                          {recruiter.logo}
                         </div>
-                      )}
-                      
-                      <div style={{ 
-                        fontSize: '2rem', 
-                        marginRight: '1rem',
-                        backgroundColor: 'white',
-                        padding: '0.5rem',
-                        borderRadius: '0.5rem',
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.1)'
-                      }}>
-                        {recruiter.logo}
-                      </div>
-                      
-                      <div style={{ flex: 1 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
-                          <h4 style={{ margin: 0, fontSize: '0.875rem', fontWeight: '600', color: '#1f2937' }}>
-                            {recruiter.company}
-                          </h4>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
-                            <span style={{ fontSize: '0.625rem', color: '#fbbf24' }}>⭐</span>
-                            <span style={{ fontSize: '0.625rem', fontWeight: '600', color: '#374151' }}>
-                              {recruiter.rating}
+                        
+                        <div style={{ flex: 1 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
+                            <h4 style={{ margin: 0, fontSize: '0.875rem', fontWeight: '600', color: '#1f2937' }}>
+                              {recruiter.company}
+                            </h4>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                              <span style={{ fontSize: '0.625rem', color: '#fbbf24' }}>⭐</span>
+                              <span style={{ fontSize: '0.625rem', fontWeight: '600', color: '#374151' }}>
+                                {recruiter.rating}
+                              </span>
+                            </div>
+                          </div>
+                          
+                          <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.625rem', color: '#6b7280' }}>
+                            {recruiter.industry}
+                          </p>
+                          
+                          <div style={{ display: 'flex', gap: '1rem', fontSize: '0.625rem', color: '#9ca3af' }}>
+                            <span>👥 {recruiter.employees}</span>
+                            <span style={{ fontWeight: '600', color: '#667eea' }}>
+                              {recruiter.openings} openings
                             </span>
                           </div>
                         </div>
-                        
-                        <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.625rem', color: '#6b7280' }}>
-                          {recruiter.industry}
-                        </p>
-                        
-                        <div style={{ display: 'flex', gap: '1rem', fontSize: '0.625rem', color: '#9ca3af' }}>
-                          <span>👥 {recruiter.employees}</span>
-                          <span style={{ fontWeight: '600', color: '#667eea' }}>
-                            {recruiter.openings} openings
-                          </span>
-                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-                
-                <div style={{ 
-                  marginTop: '1rem', 
-                  textAlign: 'center',
-                  padding: '0.75rem',
-                  backgroundColor: '#f0f9ff',
-                  borderRadius: '0.5rem',
-                  border: '1px solid #bae6fd'
-                }}>
-                  <p style={{ margin: 0, fontSize: '0.75rem', color: '#0c4a6e' }}>
-                    💡 <strong>Tip:</strong> Upload your resume to get matched with relevant opportunities
-                  </p>
-                </div>
+                    ))}
+                  </div>
+                  
+                  <div style={{ 
+                    marginTop: '1rem', 
+                    textAlign: 'center',
+                    padding: '0.75rem',
+                    backgroundColor: '#f0f9ff',
+                    borderRadius: '0.5rem',
+                    border: '1px solid #bae6fd'
+                  }}>
+                    <p style={{ margin: 0, fontSize: '0.75rem', color: '#0c4a6e' }}>
+                      💡 <strong>Tip:</strong> Upload your resume to get matched with relevant opportunities
+                    </p>
+                  </div>
+                </>
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '3rem', backgroundColor: '#f9fafb', borderRadius: '0.75rem' }}>
+                    <p style={{ color: '#6b7280' }}>No companies are currently hiring</p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -847,7 +922,7 @@ const CandidateDashboard: React.FC = () => {
                   acceptedTypes=".pdf,.md,.txt"
                   icon="📄"
                   color="#667eea"
-                  userId={currentUser?.user_id || ''}
+                  userId={authUser?.id || ''}
                   onUploadSuccess={handleResumeUploadSuccess}
                 />
                 
@@ -887,217 +962,267 @@ const CandidateDashboard: React.FC = () => {
         )}
 
         {activeTab === 'jobs' && (
-          <div style={{ 
-            display: 'grid', 
-            gridTemplateColumns: 'repeat(auto-fill, minmax(350px, 1fr))', 
-            gap: '1.5rem'
-          }}>
-            {[
-              { 
-                title: 'Senior Frontend Developer',
-                company: 'TechCorp',
-                location: 'San Francisco, CA',
-                type: 'Full-time',
-                level: 'Senior',
-                salary: '$150k - $200k',
-                skills: ['React', 'TypeScript', 'Node.js'],
-                posted: '2 days ago',
-                applicants: 45,
-                match: 92
-              },
-              {
-                title: 'Full Stack Engineer',
-                company: 'InnovateLab',
-                location: 'Remote',
-                type: 'Full-time',
-                level: 'Mid-level',
-                salary: '$120k - $160k',
-                skills: ['Python', 'React', 'AWS'],
-                posted: '3 days ago',
-                applicants: 67,
-                match: 88
-              },
-              {
-                title: 'Backend Developer',
-                company: 'DataDynamics',
-                location: 'New York, NY',
-                type: 'Full-time',
-                level: 'Senior',
-                salary: '$140k - $180k',
-                skills: ['Python', 'Django', 'PostgreSQL'],
-                posted: '1 day ago',
-                applicants: 32,
-                match: 85
-              },
-              {
-                title: 'DevOps Engineer',
-                company: 'CloudNine',
-                location: 'Austin, TX',
-                type: 'Full-time',
-                level: 'Mid-level',
-                salary: '$130k - $170k',
-                skills: ['Kubernetes', 'Docker', 'AWS'],
-                posted: '5 days ago',
-                applicants: 28,
-                match: 78
-              },
-              {
-                title: 'Machine Learning Engineer',
-                company: 'AIVentures',
-                location: 'Seattle, WA',
-                type: 'Full-time',
-                level: 'Senior',
-                salary: '$160k - $220k',
-                skills: ['Python', 'TensorFlow', 'PyTorch'],
-                posted: '1 week ago',
-                applicants: 89,
-                match: 75
-              },
-              {
-                title: 'Software Architect',
-                company: 'TechCorp',
-                location: 'Remote',
-                type: 'Full-time',
-                level: 'Principal',
-                salary: '$180k - $250k',
-                skills: ['System Design', 'Microservices', 'Cloud'],
-                posted: '4 days ago',
-                applicants: 23,
-                match: 70
-              }
-            ].map((job, index) => (
-              <div key={index} style={{ 
-                backgroundColor: 'white', 
-                borderRadius: '1rem', 
-                padding: '1.5rem', 
-                boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
-                border: '1px solid #e5e7eb',
-                cursor: 'pointer',
-                transition: 'all 0.2s',
-                position: 'relative'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.transform = 'translateY(-4px)';
-                e.currentTarget.style.boxShadow = '0 8px 12px rgba(0,0,0,0.15)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.transform = 'translateY(0)';
-                e.currentTarget.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
-              }}
-              >
-                {/* Match Score Badge */}
+          <div>
+            {/* Header with status */}
+            <div style={{ 
+              marginBottom: '2rem',
+              padding: '1.5rem',
+              backgroundColor: 'white',
+              borderRadius: '1rem',
+              boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+            }}>
+              <h2 style={{ 
+                fontSize: '1.5rem', 
+                fontWeight: 'bold', 
+                color: '#1f2937', 
+                margin: '0 0 1rem 0' 
+              }}>
+                💼 Top Job Recommendations
+              </h2>
+              
+              {!hasResume && jobRecommendations.length > 0 ? (
                 <div style={{ 
-                  position: 'absolute',
-                  top: '1rem',
-                  right: '1rem',
-                  padding: '0.25rem 0.75rem',
-                  borderRadius: '1rem',
-                  backgroundColor: job.match >= 85 ? '#dcfce7' : job.match >= 75 ? '#fef3c7' : '#fee2e2',
-                  color: job.match >= 85 ? '#166534' : job.match >= 75 ? '#92400e' : '#991b1b',
-                  fontSize: '0.75rem',
-                  fontWeight: '600'
+                  padding: '1rem', 
+                  backgroundColor: '#fef3c7', 
+                  borderRadius: '0.5rem',
+                  border: '1px solid #fde68a'
                 }}>
-                  {job.match}% Match
-                </div>
-
-                <h3 style={{ fontSize: '1.125rem', fontWeight: 'bold', color: '#1f2937', margin: '0 0 0.5rem 0' }}>
-                  {job.title}
-                </h3>
-                
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
-                  <span style={{ fontSize: '0.875rem', fontWeight: '600', color: '#667eea' }}>
-                    {job.company}
-                  </span>
-                  <span style={{ color: '#d1d5db' }}>•</span>
-                  <span style={{ fontSize: '0.875rem', color: '#6b7280' }}>
-                    📍 {job.location}
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}>
-                  <span style={{ 
-                    padding: '0.25rem 0.5rem',
-                    backgroundColor: '#dbeafe',
-                    color: '#1e40af',
-                    borderRadius: '0.375rem',
-                    fontSize: '0.625rem',
-                    fontWeight: '500'
-                  }}>
-                    {job.type}
-                  </span>
-                  <span style={{ 
-                    padding: '0.25rem 0.5rem',
-                    backgroundColor: '#e9d5ff',
-                    color: '#581c87',
-                    borderRadius: '0.375rem',
-                    fontSize: '0.625rem',
-                    fontWeight: '500'
-                  }}>
-                    {job.level}
-                  </span>
-                  <span style={{ 
-                    padding: '0.25rem 0.5rem',
-                    backgroundColor: '#dcfce7',
-                    color: '#166534',
-                    borderRadius: '0.375rem',
-                    fontSize: '0.625rem',
-                    fontWeight: '500'
-                  }}>
-                    💰 {job.salary}
-                  </span>
-                </div>
-
-                <div style={{ marginBottom: '1rem' }}>
-                  <p style={{ fontSize: '0.75rem', color: '#6b7280', margin: '0 0 0.5rem 0', fontWeight: '500' }}>
-                    Required Skills:
+                  <p style={{ margin: 0, color: '#92400e', fontWeight: '500' }}>
+                    💡 These are general job recommendations. Upload your resume for personalized matches!
                   </p>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.375rem' }}>
-                    {job.skills.map((skill, idx) => (
-                      <span key={idx} style={{ 
-                        padding: '0.25rem 0.5rem',
-                        backgroundColor: '#f3f4f6',
-                        color: '#374151',
-                        borderRadius: '0.25rem',
-                        fontSize: '0.625rem'
-                      }}>
-                        {skill}
-                      </span>
-                    ))}
-                  </div>
                 </div>
+              ) : isLoadingJobs ? (
+                <div style={{ textAlign: 'center', padding: '2rem' }}>
+                  <div style={{ fontSize: '2rem', marginBottom: '1rem' }}>⏳</div>
+                  <p style={{ color: '#6b7280' }}>Loading job recommendations...</p>
+                </div>
+              ) : jobRecommendations.length > 0 ? (
+                <p style={{ margin: 0, color: '#6b7280' }}>
+                  Found {jobRecommendations.length} jobs matching your profile
+                </p>
+              ) : (
+                <p style={{ margin: 0, color: '#6b7280' }}>
+                  No recommendations available at the moment
+                </p>
+              )}
+            </div>
 
-                <div style={{ 
-                  display: 'flex', 
-                  justifyContent: 'space-between', 
-                  alignItems: 'center',
-                  borderTop: '1px solid #f3f4f6',
-                  paddingTop: '0.75rem'
-                }}>
-                  <div style={{ display: 'flex', gap: '1rem' }}>
-                    <span style={{ fontSize: '0.625rem', color: '#6b7280' }}>
-                      🕒 {job.posted}
-                    </span>
-                    <span style={{ fontSize: '0.625rem', color: '#6b7280' }}>
-                      👥 {job.applicants} applicants
-                    </span>
-                  </div>
-                  <button style={{
-                    padding: '0.375rem 0.75rem',
+            {/* Job Cards Grid */}
+            {jobRecommendations.length > 0 ? (
+              <div style={{ 
+                display: 'grid', 
+                gridTemplateColumns: 'repeat(auto-fill, minmax(350px, 1fr))', 
+                gap: '1.5rem'
+              }}>
+                {jobRecommendations.map((job, index) => {
+                  const matchPercentage = Math.round(job.match_score * 100);
+                  const scoreColors = jobRecommendationService.getMatchScoreColor(job.match_score);
+                  const salaryDisplay = jobRecommendationService.formatSalary(job.salary_range);
+                  
+                  return (
+                    <div key={job.job_id || index} style={{ 
+                      backgroundColor: 'white', 
+                      borderRadius: '1rem', 
+                      padding: '1.5rem', 
+                      boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
+                      border: '1px solid #e5e7eb',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s',
+                      position: 'relative'
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.transform = 'translateY(-4px)';
+                      e.currentTarget.style.boxShadow = '0 8px 12px rgba(0,0,0,0.15)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.transform = 'translateY(0)';
+                      e.currentTarget.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)';
+                    }}
+                    >
+                      {/* Header with Title and Match Score */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
+                        <h3 style={{ 
+                          fontSize: '1.125rem', 
+                          fontWeight: '600', 
+                          color: '#111827', 
+                          margin: 0,
+                          flex: 1,
+                          paddingRight: '1rem'
+                        }}>
+                          {job.title}
+                        </h3>
+                        <span style={{
+                          padding: '0.375rem 0.75rem',
+                          borderRadius: '0.5rem',
+                          backgroundColor: scoreColors.bg,
+                          color: scoreColors.text,
+                          fontSize: '0.875rem',
+                          fontWeight: '600',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {matchPercentage}%
+                        </span>
+                      </div>
+                      
+                      {/* Company Name - Full Width */}
+                      <div style={{ 
+                        fontSize: '1rem', 
+                        fontWeight: '500', 
+                        color: '#4f46e5',
+                        marginBottom: '0.5rem'
+                      }}>
+                        {job.company}
+                      </div>
+
+                      {/* Location and Type */}
+                      <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+                        {job.location && (
+                          <span style={{ fontSize: '0.875rem', color: '#6b7280', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                            📍 {job.location}
+                          </span>
+                        )}
+
+                        {job.job_type && (
+                          <span style={{ fontSize: '0.875rem', color: '#6b7280' }}>
+                            {job.job_type.charAt(0).toUpperCase() + job.job_type.slice(1)}
+                          </span>
+                        )}
+                        <span style={{ fontSize: '0.875rem', color: '#059669', fontWeight: '500' }}>
+                          {salaryDisplay}
+                        </span>
+                      </div>
+
+                      {/* Matching Skills - Limited to 5 */}
+                      {job.skills_match && job.skills_match.length > 0 && (
+                        <div style={{ marginBottom: '1rem' }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                            {job.skills_match.slice(0, 5).map((skill, idx) => (
+                              <span key={idx} style={{ 
+                                padding: '0.25rem 0.625rem',
+                                backgroundColor: '#eff6ff',
+                                color: '#1e40af',
+                                borderRadius: '0.375rem',
+                                fontSize: '0.75rem',
+                                fontWeight: '500'
+                              }}>
+                                {skill}
+                              </span>
+                            ))}
+                            {job.skills_match.length > 5 && (
+                              <span style={{ 
+                                padding: '0.25rem 0.625rem',
+                                backgroundColor: '#f3f4f6',
+                                color: '#6b7280',
+                                borderRadius: '0.375rem',
+                                fontSize: '0.75rem'
+                              }}>
+                                +{job.skills_match.length - 5} more
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Job Summary */}
+                      <p style={{ 
+                        fontSize: '0.875rem', 
+                        color: '#4b5563', 
+                        margin: '0 0 1rem 0',
+                        lineHeight: '1.5',
+                        display: '-webkit-box',
+                        WebkitLineClamp: 3,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden'
+                      }}>
+                        {job.summary}
+                      </p>
+
+                      {/* Action Button */}
+                      <div style={{ 
+                        display: 'flex', 
+                        justifyContent: 'flex-end',
+                        paddingTop: '0.75rem',
+                        borderTop: '1px solid #f3f4f6'
+                      }}>
+                        <button 
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(`/job/${job.job_id}`);
+                          }}
+                          style={{
+                            padding: '0.5rem 1.25rem',
+                            backgroundColor: '#4f46e5',
+                            color: 'white',
+                            border: 'none',
+                            borderRadius: '0.5rem',
+                            cursor: 'pointer',
+                            fontSize: '0.875rem',
+                            fontWeight: '500',
+                            transition: 'background-color 0.2s'
+                          }}
+                          onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#4338ca'}
+                          onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#4f46e5'}
+                        >
+                          View Details
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : !hasResume && jobRecommendations.length === 0 ? (
+              /* Show upload prompt when no resume and no default jobs */
+              <div style={{ 
+                textAlign: 'center', 
+                padding: '4rem 2rem',
+                backgroundColor: 'white',
+                borderRadius: '1rem',
+                boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+              }}>
+                <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>📄</div>
+                <h3 style={{ fontSize: '1.25rem', fontWeight: '600', color: '#1f2937', margin: '0 0 1rem 0' }}>
+                  Upload Your Resume
+                </h3>
+                <p style={{ color: '#6b7280', margin: '0 0 2rem 0', maxWidth: '400px', marginLeft: 'auto', marginRight: 'auto' }}>
+                  Get personalized job recommendations based on your skills, experience, and career goals
+                </p>
+                <button
+                  onClick={() => setActiveTab('dashboard')}
+                  style={{
+                    padding: '0.75rem 2rem',
                     background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
                     color: 'white',
                     border: 'none',
-                    borderRadius: '0.375rem',
+                    borderRadius: '0.75rem',
                     cursor: 'pointer',
-                    fontSize: '0.75rem',
+                    fontSize: '1rem',
                     fontWeight: '500'
-                  }}>
-                    Apply Now →
-                  </button>
-                </div>
+                  }}
+                >
+                  Go to Dashboard →
+                </button>
               </div>
-            ))}
+            ) : !isLoadingJobs && jobRecommendations.length === 0 ? (
+              /* No recommendations available */
+              <div style={{ 
+                textAlign: 'center', 
+                padding: '4rem 2rem',
+                backgroundColor: 'white',
+                borderRadius: '1rem',
+                boxShadow: '0 4px 6px rgba(0,0,0,0.1)'
+              }}>
+                <div style={{ fontSize: '4rem', marginBottom: '1rem' }}>🔍</div>
+                <h3 style={{ fontSize: '1.25rem', fontWeight: '600', color: '#1f2937', margin: '0 0 1rem 0' }}>
+                  No Recommendations Available
+                </h3>
+                <p style={{ color: '#6b7280', margin: '0', maxWidth: '400px', marginLeft: 'auto', marginRight: 'auto' }}>
+                  We're working on finding the best job matches for your profile. Please check back later!
+                </p>
+              </div>
+            ) : null}
           </div>
         )}
+
 
         {activeTab === 'history' && (
           <div>

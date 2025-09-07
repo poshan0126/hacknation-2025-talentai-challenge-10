@@ -100,7 +100,7 @@ async def take_challenge(
     # If user has skills, let AI analyze them
     if user_skills:
         challenge_spec = generator.analyze_skills_for_challenge(user_skills)
-        language = challenge_spec.get("language", ProgrammingLanguage.PYTHON.value)
+        language = challenge_spec.get("language", ProgrammingLanguage.PYTHON.value).lower()
         difficulty = DifficultyLevel(challenge_spec.get("difficulty", "medium"))
         num_bugs = challenge_spec.get("num_bugs", 3)
         selected_bug_types = challenge_spec.get("bug_types", [BugType.LOGIC_ERROR, BugType.SYNTAX_ERROR])

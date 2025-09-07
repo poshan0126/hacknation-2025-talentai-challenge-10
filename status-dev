@@ -1,0 +1,142 @@
+#!/bin/bash
+
+echo "📊 TalentAI - Development Services Status"
+echo "========================================"
+echo ""
+
+# Function to check service status
+check_service() {
+    local service=$1
+    local port=$2
+    local pid_file="logs/$service.pid"
+    
+    echo "🔍 $service:"
+    
+    # Check PID file
+    if [ -f "$pid_file" ]; then
+        local pid=$(cat "$pid_file")
+        if kill -0 $pid 2>/dev/null; then
+            echo "   ✅ Running (PID: $pid)"
+            
+            # Check if port is actually listening
+            if lsof -Pi :$port -sTCP:LISTEN -t >/dev/null 2>&1; then
+                echo "   ✅ Port $port is active"
+            else
+                echo "   ⚠️  Process running but port $port not listening"
+            fi
+        else
+            echo "   ❌ Process not running (stale PID file)"
+            rm -f "$pid_file"
+        fi
+    else
+        # Check if something is running on the port
+        if lsof -Pi :$port -sTCP:LISTEN -t >/dev/null 2>&1; then
+            local port_pid=$(lsof -ti:$port)
+            echo "   ⚠️  Port $port is occupied by PID: $port_pid (no PID file found)"
+        else
+            echo "   ❌ Not running"
+        fi
+    fi
+    echo ""
+}
+
+# Check each service
+check_service "candidate-backend" "8001"
+check_service "recruiter-backend" "8002"
+check_service "candidate-frontend" "5173"
+check_service "recruiter-frontend" "5174"
+
+# Check ngrok tunnels if they exist
+echo "🌐 Ngrok Tunnels:"
+ngrok_running=false
+
+if [ -f "logs/ngrok-candidate.pid" ]; then
+    local pid=$(cat "logs/ngrok-candidate.pid")
+    if kill -0 $pid 2>/dev/null; then
+        echo "   ✅ Candidate Backend Tunnel (PID: $pid)"
+        ngrok_running=true
+    else
+        echo "   ❌ Candidate Backend Tunnel (stale PID file)"
+        rm -f "logs/ngrok-candidate.pid"
+    fi
+else
+    echo "   ❌ Candidate Backend Tunnel"
+fi
+
+if [ -f "logs/ngrok-recruiter.pid" ]; then
+    local pid=$(cat "logs/ngrok-recruiter.pid")
+    if kill -0 $pid 2>/dev/null; then
+        echo "   ✅ Recruiter Backend Tunnel (PID: $pid)"
+        ngrok_running=true
+    else
+        echo "   ❌ Recruiter Backend Tunnel (stale PID file)"
+        rm -f "logs/ngrok-recruiter.pid"
+    fi
+else
+    echo "   ❌ Recruiter Backend Tunnel"
+fi
+
+echo ""
+
+# Show access points if services are running
+echo "📍 Access Points:"
+if lsof -Pi :5173 -sTCP:LISTEN -t >/dev/null 2>&1; then
+    echo "   🎯 Candidate Portal:  http://localhost:5173"
+else
+    echo "   ❌ Candidate Portal:  Not available"
+fi
+
+if lsof -Pi :5174 -sTCP:LISTEN -t >/dev/null 2>&1; then
+    echo "   🏢 Recruiter Portal:   http://localhost:5174"
+else
+    echo "   ❌ Recruiter Portal:   Not available"
+fi
+
+if lsof -Pi :8001 -sTCP:LISTEN -t >/dev/null 2>&1; then
+    echo "   🔧 Candidate API:      http://localhost:8001/docs"
+else
+    echo "   ❌ Candidate API:      Not available"
+fi
+
+if lsof -Pi :8002 -sTCP:LISTEN -t >/dev/null 2>&1; then
+    echo "   🔧 Recruiter API:      http://localhost:8002/docs"
+else
+    echo "   ❌ Recruiter API:      Not available"
+fi
+
+if [ "$ngrok_running" = true ]; then
+    echo ""
+    echo "📊 Ngrok Dashboards:"
+    if curl -s http://localhost:4040 > /dev/null 2>&1; then
+        echo "   🌐 Candidate Backend:   http://localhost:4040"
+    fi
+    if curl -s http://localhost:4041 > /dev/null 2>&1; then
+        echo "   🌐 Recruiter Backend:   http://localhost:4041"
+    fi
+fi
+
+echo ""
+
+# Show recent log entries
+echo "📝 Recent Log Activity:"
+if [ -d "logs" ]; then
+    for log_file in logs/*.log; do
+        if [ -f "$log_file" ]; then
+            service_name=$(basename "$log_file" .log)
+            echo "   📄 $service_name: $(wc -l < "$log_file") lines"
+        fi
+    done
+    echo ""
+    echo "   Use 'tail -f logs/<service>.log' to view real-time logs"
+else
+    echo "   No logs directory found"
+fi
+
+echo ""
+echo "🎛️  Control Commands:"
+echo "   Start all:      ./start-dev"
+echo "   Start + ngrok:  ./start-ngrok"
+echo "   Stop all:       ./stop-dev"  
+echo "   Stop + ngrok:   ./stop-ngrok"
+echo ""
+echo "========================================"
